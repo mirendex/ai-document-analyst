@@ -4,6 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.database.repository import DocumentRepository
 from src.database.session import get_db
 from src.services.document_processor import DocumentProcessor
+from src.services.embedding_service import EmbeddingService
+from src.services.vector_store import VectorStore
+
+_embedding_service: EmbeddingService | None = None
+_vector_store: VectorStore | None = None
 
 
 def get_session_id(x_session_id: str | None = Header(default=None)) -> str:
@@ -14,6 +19,22 @@ def get_session_id(x_session_id: str | None = Header(default=None)) -> str:
 
 def get_document_processor() -> DocumentProcessor:
     return DocumentProcessor()
+
+
+def get_embedding_service() -> EmbeddingService:
+    global _embedding_service
+    if _embedding_service is None:
+        _embedding_service = EmbeddingService()
+    return _embedding_service
+
+
+def get_vector_store(
+    embedding_service: EmbeddingService = Depends(get_embedding_service),
+) -> VectorStore:
+    global _vector_store
+    if _vector_store is None:
+        _vector_store = VectorStore(embedding_service)
+    return _vector_store
 
 
 async def get_repository(

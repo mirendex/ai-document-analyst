@@ -5,12 +5,18 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from src.api.dependencies import get_document_processor, get_repository, get_session_id
+from src.api.dependencies import (
+    get_document_processor,
+    get_repository,
+    get_session_id,
+    get_vector_store,
+)
 from src.config import settings
 from src.database.repository import DocumentRepository
 from src.models.db_models import Document
 from src.models.schemas import DocumentResponse
 from src.services.document_processor import DocumentProcessor
+from src.services.vector_store import VectorStore
 
 router = APIRouter()
 
@@ -21,6 +27,7 @@ async def upload_files(
     session_id: str = Depends(get_session_id),
     processor: DocumentProcessor = Depends(get_document_processor),
     repo: DocumentRepository = Depends(get_repository),
+    vector_store: VectorStore = Depends(get_vector_store),
 ):
     existing = await repo.get_by_session(session_id)
     if len(existing) + len(files) > settings.MAX_FILES_PER_SESSION:
@@ -48,6 +55,7 @@ async def upload_files(
         try:
             pages = processor.parse(file_path, file.filename or "unknown")
             chunks = processor.chunk(pages)
+            await vector_store.add_chunks(session_id, doc_id, chunks)
 
             doc = Document(
                 id=doc_id,
@@ -96,12 +104,14 @@ async def delete_document(
     doc_id: str,
     session_id: str = Depends(get_session_id),
     repo: DocumentRepository = Depends(get_repository),
+    vector_store: VectorStore = Depends(get_vector_store),
 ):
     doc = await repo.get_by_id(doc_id)
     if not doc or doc.session_id != session_id:
         raise HTTPException(status_code=404, detail="Document not found")
     if os.path.exists(doc.file_path):
         os.remove(doc.file_path)
+    vector_store.delete_document(session_id, doc_id)
     await repo.delete_by_id(doc_id)
     return {"status": "deleted"}
 
@@ -110,11 +120,14 @@ async def delete_document(
 async def clear_session(
     session_id: str = Depends(get_session_id),
     repo: DocumentRepository = Depends(get_repository),
+    vector_store: VectorStore = Depends(get_vector_store),
 ):
     docs = await repo.get_by_session(session_id)
     for doc in docs:
         if os.path.exists(doc.file_path):
             os.remove(doc.file_path)
+
+    vector_store.delete_session(session_id)
 
     session_dir = os.path.join(settings.UPLOAD_DIR, session_id)
     if os.path.exists(session_dir):
