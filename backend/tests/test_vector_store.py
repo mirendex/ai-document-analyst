@@ -44,7 +44,7 @@ class TestVectorStoreAddAndQuery:
     async def test_add_chunks_calls_embed_texts(self):
         store, svc = make_vector_store()
         chunks = make_chunks(3)
-        await store.add_chunks("s1", "doc-1", chunks)
+        await store.add_chunks("add-chunks-session", "doc-1", chunks)
         svc.embed_texts.assert_called_once()
         args = svc.embed_texts.call_args[0][0]
         assert len(args) == 3
@@ -74,12 +74,12 @@ class TestVectorStoreAddAndQuery:
 
         store, svc = make_vector_store()
         chunks = make_chunks(5)
-        await store.add_chunks("s1", "doc-1", chunks)
+        await store.add_chunks("query-results-session", "doc-1", chunks)
 
         svc.embed_query = AsyncMock(return_value=[0.5] * 8)
         store.embedding_service.embed_query = svc.embed_query
 
-        results = await store.query("s1", "what is chunk 1?", n_results=3)
+        results = await store.query("query-results-session", "what is chunk 1?", n_results=3)
 
         assert isinstance(results, list)
         for r in results:
@@ -94,12 +94,12 @@ class TestVectorStoreAddAndQuery:
 
         store, svc = make_vector_store()
         chunks = make_chunks(2)
-        await store.add_chunks("sess", "doc-x", chunks)
+        await store.add_chunks("metadata-session", "doc-x", chunks)
 
         svc.embed_query = AsyncMock(return_value=[0.1] * 8)
         store.embedding_service.embed_query = svc.embed_query
 
-        results = await store.query("sess", "anything", n_results=5)
+        results = await store.query("metadata-session", "anything", n_results=5)
 
         for r in results:
             meta = r["metadata"]
@@ -115,28 +115,29 @@ class TestVectorStoreAddAndQuery:
         store, svc = make_vector_store()
         svc.uses_remote_embeddings = True
         chunks = make_chunks(3)
-        await store.add_chunks("sess", "doc-1", chunks)
+        await store.add_chunks("fallback-threshold-session", "doc-1", chunks)
 
         svc.embed_query = AsyncMock(return_value=[0.1] * 8)
         store.embedding_service.embed_query = svc.embed_query
 
-        results = await store.query("sess", "chunk content", n_results=2)
+        results = await store.query("fallback-threshold-session", "chunk content", n_results=2)
 
         assert len(results) >= 1
         assert results[0]["metadata"]["doc_id"] == "doc-1"
 
     async def test_add_recreates_collection_when_dimensions_change(self):
         store, svc = make_vector_store(n_dims=256)
-        await store.add_chunks("sess", "doc-old", make_chunks(1))
+        session_id = "dimension-change-session"
+        await store.add_chunks(session_id, "doc-old", make_chunks(1))
 
         svc.embed_texts = AsyncMock(
             side_effect=lambda texts: [[0.1] * 1536 for _ in texts]
         )
         store.embedding_service = svc
 
-        await store.add_chunks("sess", "doc-new", make_chunks(2, doc_id="doc-new"))
+        await store.add_chunks(session_id, "doc-new", make_chunks(2, doc_id="doc-new"))
 
-        col = store.client.get_collection(store._collection_name("sess"))
+        col = store.client.get_collection(store._collection_name(session_id))
         new_docs = col.get(where={"doc_id": "doc-new"})
         old_docs = col.get(where={"doc_id": "doc-old"})
 
@@ -148,12 +149,13 @@ class TestVectorStoreAddAndQuery:
 class TestVectorStoreDelete:
     async def test_delete_document_removes_its_chunks(self):
         store, svc = make_vector_store()
-        await store.add_chunks("s1", "doc-A", make_chunks(3, doc_id="doc-A"))
-        await store.add_chunks("s1", "doc-B", make_chunks(3, doc_id="doc-B"))
+        session_id = "delete-document-session"
+        await store.add_chunks(session_id, "doc-A", make_chunks(3, doc_id="doc-A"))
+        await store.add_chunks(session_id, "doc-B", make_chunks(3, doc_id="doc-B"))
 
-        store.delete_document("s1", "doc-A")
+        store.delete_document(session_id, "doc-A")
 
-        col = store.client.get_collection(store._collection_name("s1"))
+        col = store.client.get_collection(store._collection_name(session_id))
         remaining = col.get(where={"doc_id": "doc-A"})
         assert remaining["ids"] == []
 
@@ -162,11 +164,12 @@ class TestVectorStoreDelete:
 
     async def test_delete_session_removes_collection(self):
         store, _ = make_vector_store()
-        await store.add_chunks("s2", "doc-1", make_chunks(2))
-        store.delete_session("s2")
+        session_id = "delete-session-session"
+        await store.add_chunks(session_id, "doc-1", make_chunks(2))
+        store.delete_session(session_id)
 
         with pytest.raises(Exception):
-            store.client.get_collection(store._collection_name("s2"))
+            store.client.get_collection(store._collection_name(session_id))
 
     async def test_delete_nonexistent_document_does_not_raise(self):
         store, _ = make_vector_store()
@@ -186,10 +189,10 @@ class TestVectorStoreDelete:
         )
         store.embedding_service = svc
         chunks = make_chunks(150)
-        await store.add_chunks("s1", "doc-big", chunks)
+        await store.add_chunks("batching-session", "doc-big", chunks)
 
         svc.embed_query = AsyncMock(return_value=[0.1] * 8)
         store.embedding_service.embed_query = svc.embed_query
-        results = await store.query("s1", "test", n_results=10)
+        results = await store.query("batching-session", "test", n_results=10)
 
         assert len(results) == 10
