@@ -111,6 +111,114 @@ class TestChunking:
         assert len(set(indices)) == len(indices)
 
 
+class _FakePdfPage:
+    def __init__(self, responses):
+        self._responses = responses
+
+    def extract_text(self, extraction_mode=None):
+        key = extraction_mode or "default"
+        result = self._responses[key]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+class _FakePdfReader:
+    def __init__(self, _file, pages):
+        self.pages = pages
+
+
+class _FakeFitzPage:
+    def __init__(self, text):
+        self._text = text
+
+    def get_text(self, _mode):
+        return self._text
+
+
+class _FakeFitzDocument:
+    def __init__(self, pages):
+        self._pages = pages
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def load_page(self, index):
+        return _FakeFitzPage(self._pages[index])
+
+    def __iter__(self):
+        for text in self._pages:
+            yield _FakeFitzPage(text)
+
+    def __len__(self):
+        return len(self._pages)
+
+    def close(self):
+        self.closed = True
+
+
+class TestParsePdf:
+    def test_parse_pdf_uses_pymupdf_primary(self, processor, tmp_path, monkeypatch):
+        pdf_path = tmp_path / "primary.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n")
+
+        monkeypatch.setattr(
+            "src.services.document_processor.fitz.open",
+            lambda _path: _FakeFitzDocument(["Page 1", "", "Page 3"]),
+        )
+
+        parsed = processor.parse(str(pdf_path), "primary.pdf")
+
+        assert len(parsed) == 2
+        assert parsed[0].text == "Page 1"
+        assert parsed[1].page_number == 3
+
+    def test_parse_pdf_falls_back_to_pypdf(self, processor, tmp_path, monkeypatch):
+        pdf_path = tmp_path / "broken.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n")
+
+        pages = [
+            _FakePdfPage(
+                {
+                    "default": RuntimeError("bad page"),
+                    "layout": RuntimeError("still bad"),
+                }
+            ),
+            _FakePdfPage({"default": "Working page", "layout": "Working page"}),
+        ]
+
+        monkeypatch.setattr(
+            "src.services.document_processor.fitz.open",
+            lambda _path: (_ for _ in ()).throw(RuntimeError("fitz failed")),
+        )
+        monkeypatch.setattr(
+            "src.services.document_processor.pypdf.PdfReader",
+            lambda file_obj: _FakePdfReader(file_obj, pages),
+        )
+
+        parsed = processor.parse(str(pdf_path), "broken.pdf")
+
+        assert len(parsed) == 1
+        assert parsed[0].page_number == 2
+        assert parsed[0].text == "Working page"
+
+    def test_count_pages_uses_real_pdf_page_count(self, processor, tmp_path, monkeypatch):
+        pdf_path = tmp_path / "count.pdf"
+        pdf_path.write_bytes(b"%PDF-1.4\n")
+
+        monkeypatch.setattr(
+            "src.services.document_processor.fitz.open",
+            lambda _path: _FakeFitzDocument(["Page 1", "", "Page 3", ""]),
+        )
+
+        assert processor.count_pages(str(pdf_path), "count.pdf") == 4
+
+
 class TestParseUnsupportedFormat:
     def test_unsupported_raises(self, processor, tmp_path):
         f = tmp_path / "file.csv"

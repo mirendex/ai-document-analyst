@@ -54,6 +54,7 @@ async def upload_files(
 
         try:
             pages = processor.parse(file_path, file.filename or "unknown")
+            page_count = processor.count_pages(file_path, file.filename or "unknown")
             chunks = processor.chunk(pages)
             await vector_store.add_chunks(session_id, doc_id, chunks)
 
@@ -62,7 +63,7 @@ async def upload_files(
                 session_id=session_id,
                 filename=file.filename or "unknown",
                 file_size=file.size or 0,
-                page_count=len(pages),
+                page_count=page_count,
                 chunk_count=len(chunks),
                 file_path=file_path,
             )

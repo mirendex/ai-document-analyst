@@ -1,11 +1,16 @@
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 
+import fitz
 import pypdf
 from docx import Document as DocxDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from src.config import settings
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -68,6 +73,15 @@ class DocumentProcessor:
             raise ValueError(f"Unsupported format: {ext}")
         return parser(file_path, filename)
 
+    def count_pages(self, file_path: str, filename: str) -> int:
+        ext = Path(filename).suffix.lower()
+        if ext == ".pdf":
+            with fitz.open(file_path) as doc:
+                return len(doc)
+        if ext in {".docx", ".txt"}:
+            return 1 if self.parse(file_path, filename) else 0
+        raise ValueError(f"Unsupported format: {ext}")
+
     def chunk(self, pages: list[PageContent]) -> list[TextChunk]:
         chunks: list[TextChunk] = []
         idx = 0
@@ -104,16 +118,66 @@ class DocumentProcessor:
         raise ValueError(f"Unsupported format: {ext}")
 
     def _parse_pdf(self, file_path: str, filename: str) -> list[PageContent]:
+        try:
+            return self._parse_pdf_with_fitz(file_path, filename)
+        except Exception:
+            logger.warning(
+                "PyMuPDF primary extraction failed, falling back to pypdf",
+                extra={"document_name": filename},
+                exc_info=True,
+            )
+            return self._parse_pdf_with_pypdf(file_path, filename)
+
+    def _parse_pdf_with_fitz(self, file_path: str, filename: str) -> list[PageContent]:
         pages: list[PageContent] = []
-        with open(file_path, "rb") as f:
-            reader = pypdf.PdfReader(f)
-            for i, page in enumerate(reader.pages):
-                text = page.extract_text() or ""
+        with fitz.open(file_path) as doc:
+            for i, page in enumerate(doc):
+                text = page.get_text("text") or ""
                 if text.strip():
                     pages.append(
                         PageContent(text=text, page_number=i + 1, filename=filename)
                     )
         return pages
+
+    def _parse_pdf_with_pypdf(self, file_path: str, filename: str) -> list[PageContent]:
+        pages: list[PageContent] = []
+        with open(file_path, "rb") as f:
+            reader = pypdf.PdfReader(f)
+            for i, page in enumerate(reader.pages):
+                text = self._extract_pdf_page_text(page, filename, i + 1)
+                if text.strip():
+                    pages.append(
+                        PageContent(text=text, page_number=i + 1, filename=filename)
+                    )
+        return pages
+
+    def _extract_pdf_page_text(self, page, filename: str, page_number: int) -> str:
+        extractors = [
+            ("default", lambda: page.extract_text() or ""),
+            ("layout", lambda: page.extract_text(extraction_mode="layout") or ""),
+        ]
+
+        for mode, extractor in extractors:
+            try:
+                return extractor()
+            except Exception:
+                logger.warning(
+                    "PDF text extraction failed",
+                    extra={
+                        "document_name": filename,
+                        "pdf_page_number": page_number,
+                        "extraction_mode": mode,
+                    },
+                )
+
+        logger.error(
+            "Skipping unreadable PDF page",
+            extra={
+                "document_name": filename,
+                "pdf_page_number": page_number,
+            },
+        )
+        return ""
 
     def _parse_docx(self, file_path: str, filename: str) -> list[PageContent]:
         doc = DocxDocument(file_path)
