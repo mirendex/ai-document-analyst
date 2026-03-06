@@ -1,6 +1,6 @@
 "use client";
 import { create } from "zustand";
-import { DEFAULT_MODEL } from "@/lib/config";
+import { DEFAULT_MODEL, MODEL_STORAGE_KEY, normalizeModel } from "@/lib/config";
 import { Document, Message } from "@/lib/types";
 
 type MobileTab = "files" | "chat" | "preview";
@@ -37,10 +37,18 @@ interface AppState {
   clearAll: () => void;
 }
 
+function getInitialModel(): string {
+  if (typeof window === "undefined") {
+    return DEFAULT_MODEL;
+  }
+
+  return normalizeModel(window.localStorage.getItem(MODEL_STORAGE_KEY) ?? DEFAULT_MODEL);
+}
+
 export const useStore = create<AppState>((set) => ({
   documents: [],
   messages: [],
-  model: DEFAULT_MODEL,
+  model: getInitialModel(),
   isUploading: false,
   isChatLoading: false,
   activeSource: null,
@@ -61,7 +69,13 @@ export const useStore = create<AppState>((set) => ({
       return { messages: msgs };
     }),
 
-  setModel: (model) => set({ model }),
+  setModel: (model) => {
+    const nextModel = normalizeModel(model);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(MODEL_STORAGE_KEY, nextModel);
+    }
+    set({ model: nextModel });
+  },
   setUploading: (v) => set({ isUploading: v }),
   setChatLoading: (v) => set({ isChatLoading: v }),
   setActiveSource: (src) => set({ activeSource: src }),
