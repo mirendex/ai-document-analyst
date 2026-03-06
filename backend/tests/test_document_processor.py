@@ -1,10 +1,6 @@
-import io
-import os
-import tempfile
-
 import pytest
 
-from src.services.document_processor import DocumentProcessor, PageContent, TextChunk
+from src.services.document_processor import DocumentProcessor, PageContent
 
 
 @pytest.fixture

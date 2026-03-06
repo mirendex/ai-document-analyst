@@ -157,6 +157,11 @@ function getDocxBlockClass(block: DocumentPreviewBlock) {
   return "text-base font-semibold leading-snug text-zinc-900";
 }
 
+function scheduleAnimationFrame(callback: () => void) {
+  const frame = window.requestAnimationFrame(callback);
+  return () => window.cancelAnimationFrame(frame);
+}
+
 export function PreviewPanel({ className }: PreviewPanelProps) {
   const { previewDocId, documents, activeSource, setActiveSource } = useStore();
   const [numPages, setNumPages] = useState(0);
@@ -248,15 +253,18 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
   useEffect(() => {
     if (!previewDocId || !doc || isPdf) {
-      setPreviewPages([]);
-      setPreviewError(null);
-      setPreviewLoading(false);
-      return;
+      return scheduleAnimationFrame(() => {
+        setPreviewPages([]);
+        setPreviewError(null);
+        setPreviewLoading(false);
+      });
     }
 
     let active = true;
-    setPreviewLoading(true);
-    setPreviewError(null);
+    const cancelFrame = scheduleAnimationFrame(() => {
+      setPreviewLoading(true);
+      setPreviewError(null);
+    });
 
     void getDocumentPreviewContent(previewDocId)
       .then((response) => {
@@ -276,15 +284,20 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
     return () => {
       active = false;
+      cancelFrame();
     };
   }, [doc, isPdf, previewDocId]);
 
   useEffect(() => {
-    setPageTextItems({});
+    return scheduleAnimationFrame(() => {
+      setPageTextItems({});
+    });
   }, [previewDocId]);
 
   useEffect(() => {
-    setActiveSearchIndex(0);
+    return scheduleAnimationFrame(() => {
+      setActiveSearchIndex(0);
+    });
   }, [searchQuery, previewDocId]);
 
   useEffect(() => {
@@ -315,20 +328,27 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   useEffect(() => {
     const container = previewContentRef.current;
     if (!container) {
-      setSearchMatchCount(0);
-      return;
+      return scheduleAnimationFrame(() => {
+        setSearchMatchCount(0);
+      });
     }
 
-    const matches = Array.from(container.querySelectorAll("[data-search-match='true']")) as HTMLElement[];
-    setSearchMatchCount(matches.length);
+    const updateMatches = () => {
+      const matches = Array.from(container.querySelectorAll("[data-search-match='true']")) as HTMLElement[];
+      setSearchMatchCount(matches.length);
 
-    matches.forEach((node) => node.removeAttribute("data-active-search-match"));
-    if (!matches.length) return;
+      matches.forEach((node) => node.removeAttribute("data-active-search-match"));
+      if (!matches.length) return;
 
-    const nextIndex = ((activeSearchIndex % matches.length) + matches.length) % matches.length;
-    const activeMatch = matches[nextIndex];
-    activeMatch.setAttribute("data-active-search-match", "true");
-    activeMatch.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      const nextIndex = ((activeSearchIndex % matches.length) + matches.length) % matches.length;
+      const activeMatch = matches[nextIndex];
+      activeMatch.setAttribute("data-active-search-match", "true");
+      activeMatch.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    };
+
+    return scheduleAnimationFrame(() => {
+      updateMatches();
+    });
   }, [activeSearchIndex, numPages, previewPages, scale, searchPattern, sourcePatterns, highlightedItemIndexes]);
 
   const customTextRenderer = useCallback(

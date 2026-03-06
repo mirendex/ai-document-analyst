@@ -2,7 +2,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import chromadb
 import pytest
-import pytest_asyncio
 
 from src.services.document_processor import TextChunk
 from src.services.embedding_service import EmbeddingService

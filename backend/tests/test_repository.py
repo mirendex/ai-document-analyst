@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 
 import pytest
-import pytest_asyncio
 
 from src.models.db_models import Document
 
