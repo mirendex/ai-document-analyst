@@ -1,0 +1,161 @@
+from unittest.mock import AsyncMock, MagicMock
+
+import chromadb
+import pytest
+import pytest_asyncio
+
+from src.services.document_processor import TextChunk
+from src.services.embedding_service import EmbeddingService
+from src.services.vector_store import VectorStore
+
+
+def make_chunks(
+    n: int, doc_id: str = "doc-1", filename: str = "report.pdf"
+) -> list[TextChunk]:
+    return [
+        TextChunk(
+            text=f"Chunk number {i} with some content here.",
+            page_number=(i % 3) + 1,
+            filename=filename,
+            chunk_index=i,
+        )
+        for i in range(n)
+    ]
+
+
+def make_vector_store(n_dims: int = 8) -> tuple[VectorStore, MagicMock]:
+    svc = MagicMock(spec=EmbeddingService)
+
+    def fake_embed(texts):
+        import random
+        vecs = [[random.uniform(-1, 1) for _ in range(n_dims)] for _ in texts]
+        return vecs
+
+    svc.embed_texts = AsyncMock(side_effect=lambda texts: fake_embed(texts))
+    svc.embed_query = AsyncMock(side_effect=lambda text: fake_embed([text])[0])
+
+    store = VectorStore.__new__(VectorStore)
+    store.client = chromadb.EphemeralClient()
+    store.embedding_service = svc
+    return store, svc
+
+
+@pytest.mark.asyncio
+class TestVectorStoreAddAndQuery:
+    async def test_add_chunks_calls_embed_texts(self):
+        store, svc = make_vector_store()
+        chunks = make_chunks(3)
+        await store.add_chunks("s1", "doc-1", chunks)
+        svc.embed_texts.assert_called_once()
+        args = svc.embed_texts.call_args[0][0]
+        assert len(args) == 3
+
+    async def test_add_empty_chunks_does_nothing(self):
+        store, svc = make_vector_store()
+        await store.add_chunks("s1", "doc-1", [])
+        svc.embed_texts.assert_not_called()
+
+    async def test_collection_name_is_deterministic(self):
+        store, _ = make_vector_store()
+        assert store._collection_name("abc") == store._collection_name("abc")
+
+    async def test_collection_name_strips_dashes(self):
+        store, _ = make_vector_store()
+        name = store._collection_name("a-b-c-d")
+        assert "-" not in name
+
+    async def test_query_empty_session_returns_empty(self):
+        store, _ = make_vector_store()
+        results = await store.query("no-such-session", "some question")
+        assert results == []
+
+    async def test_add_then_query_returns_results(self, monkeypatch):
+        import src.config as cfg_module
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", 0.0)
+
+        store, svc = make_vector_store()
+        chunks = make_chunks(5)
+        await store.add_chunks("s1", "doc-1", chunks)
+
+        svc.embed_query = AsyncMock(return_value=[0.5] * 8)
+        store.embedding_service.embed_query = svc.embed_query
+
+        results = await store.query("s1", "what is chunk 1?", n_results=3)
+
+        assert isinstance(results, list)
+        for r in results:
+            assert "text" in r
+            assert "metadata" in r
+            assert "score" in r
+            assert r["metadata"]["doc_id"] == "doc-1"
+
+    async def test_query_result_has_correct_metadata_fields(self, monkeypatch):
+        import src.config as cfg_module
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", 0.0)
+
+        store, svc = make_vector_store()
+        chunks = make_chunks(2)
+        await store.add_chunks("sess", "doc-x", chunks)
+
+        svc.embed_query = AsyncMock(return_value=[0.1] * 8)
+        store.embedding_service.embed_query = svc.embed_query
+
+        results = await store.query("sess", "anything", n_results=5)
+
+        for r in results:
+            meta = r["metadata"]
+            assert "doc_id" in meta
+            assert "filename" in meta
+            assert "page_number" in meta
+            assert "chunk_index" in meta
+
+
+@pytest.mark.asyncio
+class TestVectorStoreDelete:
+    async def test_delete_document_removes_its_chunks(self):
+        store, svc = make_vector_store()
+        await store.add_chunks("s1", "doc-A", make_chunks(3, doc_id="doc-A"))
+        await store.add_chunks("s1", "doc-B", make_chunks(3, doc_id="doc-B"))
+
+        store.delete_document("s1", "doc-A")
+
+        col = store.client.get_collection(store._collection_name("s1"))
+        remaining = col.get(where={"doc_id": "doc-A"})
+        assert remaining["ids"] == []
+
+        kept = col.get(where={"doc_id": "doc-B"})
+        assert len(kept["ids"]) == 3
+
+    async def test_delete_session_removes_collection(self):
+        store, _ = make_vector_store()
+        await store.add_chunks("s2", "doc-1", make_chunks(2))
+        store.delete_session("s2")
+
+        with pytest.raises(Exception):
+            store.client.get_collection(store._collection_name("s2"))
+
+    async def test_delete_nonexistent_document_does_not_raise(self):
+        store, _ = make_vector_store()
+        store.delete_document("ghost-session", "ghost-doc")
+
+    async def test_delete_nonexistent_session_does_not_raise(self):
+        store, _ = make_vector_store()
+        store.delete_session("ghost-session")
+
+    async def test_add_batching_over_100_chunks(self, monkeypatch):
+        import src.config as cfg_module
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", 0.0)
+
+        store, svc = make_vector_store()
+        svc.embed_texts = AsyncMock(
+            side_effect=lambda texts: [[0.1] * 8 for _ in texts]
+        )
+        store.embedding_service = svc
+        chunks = make_chunks(150)
+        await store.add_chunks("s1", "doc-big", chunks)
+
+        svc.embed_query = AsyncMock(return_value=[0.1] * 8)
+        store.embedding_service.embed_query = svc.embed_query
+        results = await store.query("s1", "test", n_results=10)
+
+        assert len(results) == 10
