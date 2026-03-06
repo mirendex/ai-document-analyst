@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Files, MessageSquareText, FileSearch } from "lucide-react";
 import { FilePanel } from "@/components/FilePanel";
@@ -14,6 +15,44 @@ const PreviewPanel = dynamic(
 
 export default function Home() {
   const { mobileTab, setMobileTab, model, setModel, documents } = useStore();
+  const [previewWidth, setPreviewWidth] = useState(420);
+  const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const resizeState = resizeStateRef.current;
+      if (!resizeState) return;
+
+      const nextWidth = resizeState.startWidth + (resizeState.startX - event.clientX);
+      setPreviewWidth(Math.min(960, Math.max(320, nextWidth)));
+    };
+
+    const handlePointerUp = () => {
+      resizeStateRef.current = null;
+      document.body.style.removeProperty("cursor");
+      document.body.style.removeProperty("user-select");
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, []);
+
+  const startPreviewResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth < 768) return;
+
+    resizeStateRef.current = {
+      startX: event.clientX,
+      startWidth: previewWidth,
+    };
+
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  };
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-white md:h-screen md:flex-row">
@@ -52,12 +91,25 @@ export default function Home() {
           mobileTab === "chat" ? "flex" : "hidden md:flex",
         )}
       />
-      <PreviewPanel
+      <div
         className={cn(
-          "min-h-0 flex-1 md:h-full md:flex-none",
+          "relative min-h-0 flex-1 md:h-full md:flex-none",
           mobileTab === "preview" ? "flex" : "hidden md:flex",
         )}
-      />
+        style={{ width: `min(100%, ${previewWidth}px)` }}
+      >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize preview panel"
+          onPointerDown={startPreviewResize}
+          className="absolute inset-y-0 left-0 z-10 hidden w-3 -translate-x-1/2 cursor-col-resize md:block"
+        >
+          <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-zinc-200 transition-colors hover:bg-zinc-400" />
+        </div>
+
+        <PreviewPanel className="min-h-0 flex-1 md:h-full" />
+      </div>
 
       <nav className="grid grid-cols-3 border-t border-zinc-200 bg-white md:hidden">
         {[

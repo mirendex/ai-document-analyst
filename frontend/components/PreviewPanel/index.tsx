@@ -26,6 +26,14 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function normalizeForMatch(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{N} ]+/gu, "")
+    .trim();
+}
+
 function buildHighlightPatterns(text: string) {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
@@ -53,6 +61,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.0);
+  const [pageTextItems, setPageTextItems] = useState<Record<number, string[]>>({});
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const doc = documents.find((d) => d.id === previewDocId);
@@ -72,6 +81,37 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     () => buildHighlightPatterns(activeSource?.text ?? ""),
     [activeSource?.text],
   );
+  const highlightedItemIndexes = useMemo(() => {
+    if (!activeSource || activeSource.docId !== previewDocId) {
+      return new Set<number>();
+    }
+
+    const pageItems = pageTextItems[activeSource.page] ?? [];
+    const normalizedSource = normalizeForMatch(activeSource.text);
+    if (!pageItems.length || !normalizedSource) {
+      return new Set<number>();
+    }
+
+    const sourceTerms = new Set(
+      normalizedSource.split(" ").filter((term) => term.length >= 3),
+    );
+    const matches = new Set<number>();
+
+    pageItems.forEach((item, index) => {
+      const normalizedItem = normalizeForMatch(item);
+      if (!normalizedItem) return;
+
+      if (
+        normalizedItem.length >= 4
+          ? normalizedSource.includes(normalizedItem)
+          : sourceTerms.has(normalizedItem)
+      ) {
+        matches.add(index);
+      }
+    });
+
+    return matches;
+  }, [activeSource, pageTextItems, previewDocId]);
 
   const scrollToPage = useCallback((pageNumber: number, behavior: ScrollBehavior = "smooth") => {
     pageRefs.current[pageNumber]?.scrollIntoView({ behavior, block: "start" });
@@ -83,8 +123,21 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     }
   }, [activeSource, previewDocId, scrollToPage]);
 
+  useEffect(() => {
+    if (!activeSource || activeSource.docId !== previewDocId) return;
+    if (!highlightedItemIndexes.size) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const pageNode = pageRefs.current[activeSource.page];
+      const firstMatch = pageNode?.querySelector("[data-source-highlight='true']") as HTMLElement | null;
+      firstMatch?.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeSource, highlightedItemIndexes, previewDocId]);
+
   const customTextRenderer = useCallback(
-    ({ str }: { str: string }) => {
+    (pageNumber: number, { str, itemIndex }: { str: string; itemIndex: number }) => {
       if (!highlightPatterns.length || !str.trim()) {
         return escapeHtml(str);
       }
@@ -98,9 +151,18 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
         );
       }
 
+      if (
+        activeSource &&
+        activeSource.docId === previewDocId &&
+        activeSource.page === pageNumber &&
+        highlightedItemIndexes.has(itemIndex)
+      ) {
+        return `<mark data-source-highlight="true" style="background:rgba(250,204,21,0.7);border-radius:2px;padding:0 1px">${rendered}</mark>`;
+      }
+
       return rendered;
     },
-    [highlightPatterns],
+    [activeSource, highlightPatterns, highlightedItemIndexes, previewDocId],
   );
 
   const handlePageChange = (nextPage: number) => {
@@ -112,7 +174,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
   if (!previewDocId || !doc) {
     return (
-      <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col items-center justify-center bg-zinc-50 md:w-105 md:border-l md:border-zinc-200", className)}>
+      <aside className={cn("flex h-full min-h-0 w-full flex-col items-center justify-center bg-zinc-50 md:border-l md:border-zinc-200", className)}>
         <FileX className="mb-3 h-10 w-10 text-zinc-300" />
         <p className="text-sm text-zinc-400">Select a document to preview</p>
         <Button variant="outline" className="mt-4 md:hidden" onClick={() => useStore.getState().setMobileTab("files")}>
@@ -123,7 +185,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   }
 
   return (
-    <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col bg-zinc-50 md:w-105 md:border-l md:border-zinc-200", className)}>
+    <aside className={cn("flex h-full min-h-0 w-full flex-col bg-zinc-50 md:border-l md:border-zinc-200", className)}>
       <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
         <span className="flex-1 truncate text-xs font-medium text-zinc-700">{doc.filename}</span>
         <Button variant="ghost" size="icon" onClick={() => setScale((s) => Math.max(0.5, s - 0.1))}>
@@ -172,7 +234,14 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
                   <Page
                     pageNumber={pageNumber}
                     scale={scale}
-                    customTextRenderer={customTextRenderer}
+                    customTextRenderer={(props) => customTextRenderer(pageNumber, props as { str: string; itemIndex: number })}
+                    onGetTextSuccess={(textContent) => {
+                      const items = (textContent?.items ?? []) as Array<{ str?: string }>;
+                      setPageTextItems((previous) => ({
+                        ...previous,
+                        [pageNumber]: items.map((item) => item.str ?? ""),
+                      }));
+                    }}
                     className="mx-auto shadow-md"
                   />
                 </div>
