@@ -84,44 +84,89 @@ export function streamChat(
   onDone: () => void,
   onError: (err: string) => void,
 ): () => void {
-  const params = new URLSearchParams({
-    question,
-    model,
-    session_id: getSessionId(),
-  });
-  const eventSource = new EventSource(`${BACKEND_URL}/chat/stream?${params.toString()}`);
+  const controller = new AbortController();
+  const decoder = new TextDecoder();
   let closed = false;
+  let buffer = "";
 
-  eventSource.onmessage = (event) => {
+  const processEvent = (chunk: string) => {
+    const lines = chunk
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const payload = lines
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("\n");
+
+    if (!payload) return;
+
     try {
-      const data = JSON.parse(event.data);
+      const data = JSON.parse(payload);
       if (data.type === "token") onToken(data.content);
       else if (data.type === "sources") onSources(data.sources);
       else if (data.type === "done") {
         closed = true;
-        eventSource.close();
         onDone();
       } else if (data.type === "error") {
         closed = true;
-        eventSource.close();
         onError(data.message);
       }
     } catch {
       closed = true;
-      eventSource.close();
       onError("Invalid stream payload");
     }
   };
 
-  eventSource.onerror = () => {
-    if (closed) return;
-    closed = true;
-    eventSource.close();
-    onError("Chat stream failed");
-  };
+  void (async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/chat`, {
+        method: "POST",
+        headers: {
+          ...headers(),
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({ question, model }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const error = await response.json().catch(() => ({ detail: response.statusText }));
+        throw new Error(error.detail || "Chat stream failed");
+      }
+
+      const reader = response.body.getReader();
+
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split("\n\n");
+        buffer = events.pop() ?? "";
+
+        for (const event of events) {
+          processEvent(event);
+          if (closed) {
+            await reader.cancel();
+            return;
+          }
+        }
+      }
+
+      if (!closed && buffer.trim()) {
+        processEvent(buffer);
+      }
+    } catch (error) {
+      if (controller.signal.aborted || closed) return;
+      onError(error instanceof Error ? error.message : "Chat stream failed");
+    }
+  })();
 
   return () => {
     closed = true;
-    eventSource.close();
+    controller.abort();
   };
 }
