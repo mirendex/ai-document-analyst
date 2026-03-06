@@ -112,15 +112,18 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
   if (!previewDocId || !doc) {
     return (
-      <aside className={cn("flex h-full w-full shrink-0 flex-col items-center justify-center border-l border-zinc-200 bg-zinc-50 md:w-105", className)}>
+      <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col items-center justify-center bg-zinc-50 md:w-105 md:border-l md:border-zinc-200", className)}>
         <FileX className="mb-3 h-10 w-10 text-zinc-300" />
         <p className="text-sm text-zinc-400">Select a document to preview</p>
+        <Button variant="outline" className="mt-4 md:hidden" onClick={() => useStore.getState().setMobileTab("files")}>
+          Open files
+        </Button>
       </aside>
     );
   }
 
   return (
-    <aside className={cn("flex h-full w-full shrink-0 flex-col border-l border-zinc-200 bg-zinc-50 md:w-105", className)}>
+    <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col bg-zinc-50 md:w-105 md:border-l md:border-zinc-200", className)}>
       <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
         <span className="flex-1 truncate text-xs font-medium text-zinc-700">{doc.filename}</span>
         <Button variant="ghost" size="icon" onClick={() => setScale((s) => Math.max(0.5, s - 0.1))}>
@@ -139,7 +142,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
         </Button>
       </div>
 
-      <div className="flex-1 overflow-auto p-2">
+      <div className="min-h-0 flex-1 overflow-auto p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-2">
         {doc.filename.toLowerCase().endsWith(".pdf") ? (
           <Document
             file={fileRequest}

@@ -128,7 +128,7 @@ export function FilePanel({ className }: FilePanelProps) {
   };
 
   return (
-    <aside className={cn("flex h-full w-full shrink-0 flex-col border-r border-zinc-200 bg-white md:w-64", className)}>
+    <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col bg-white md:w-64 md:border-r md:border-zinc-200", className)}>
       <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
         <span className="text-sm font-semibold text-zinc-800">Documents</span>
         <span className="text-xs text-zinc-500">{documents.length}/5</span>
@@ -201,7 +201,7 @@ export function FilePanel({ className }: FilePanelProps) {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-3 pb-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {documents.length === 0 && (
           <p className="mt-4 text-center text-xs text-zinc-400">No documents yet</p>
         )}
@@ -237,7 +237,7 @@ export function FilePanel({ className }: FilePanelProps) {
         </ul>
       </div>
 
-      <div className="border-t border-zinc-200 p-3">
+      <div className="border-t border-zinc-200 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] md:pb-3">
         <Button
           variant="outline"
           className="w-full"

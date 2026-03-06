@@ -98,7 +98,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
 
   return (
     <div className={cn("flex h-full flex-1 flex-col overflow-hidden", className)}>
-      <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-4 py-2">
+      <header className="hidden items-center justify-between border-b border-zinc-200 bg-white px-4 py-2 md:flex">
         <h1 className="text-sm font-semibold text-zinc-800">AI Document Analyst</h1>
         <div className="flex items-center gap-2">
           <select
@@ -116,7 +116,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <Bot className="mb-3 h-10 w-10 text-zinc-300" />
@@ -179,7 +179,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
         </div>
       </div>
 
-      <div className="border-t border-zinc-200 bg-white p-3">
+      <div className="border-t border-zinc-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] md:pb-3">
         <div className="flex items-end gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 focus-within:border-zinc-500">
           <textarea
             className="flex-1 resize-none bg-transparent text-sm text-zinc-800 placeholder-zinc-400 outline-none"
