@@ -13,7 +13,7 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 - Preview PDF, DOCX, and TXT files in the right-side pane
 - Search inside the preview pane and jump through matches
 - Resize the desktop preview pane by dragging its left edge
-- Switch between Gemini 2.5 Flash, Claude Sonnet, and GPT-4.1 Mini in the header
+- Switch between Gemini 3 Flash, Claude Sonnet 4.5, and GPT-4.1 Mini in the header
 - Responsive layout with mobile tabs for Files, Chat, and Document
 - Session-isolated with one-click session reset
 
