@@ -1,0 +1,124 @@
+import os
+import shutil
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from src.api.dependencies import get_document_processor, get_repository, get_session_id
+from src.config import settings
+from src.database.repository import DocumentRepository
+from src.models.db_models import Document
+from src.models.schemas import DocumentResponse
+from src.services.document_processor import DocumentProcessor
+
+router = APIRouter()
+
+
+@router.post("/upload", response_model=list[DocumentResponse])
+async def upload_files(
+    files: list[UploadFile],
+    session_id: str = Depends(get_session_id),
+    processor: DocumentProcessor = Depends(get_document_processor),
+    repo: DocumentRepository = Depends(get_repository),
+):
+    existing = await repo.get_by_session(session_id)
+    if len(existing) + len(files) > settings.MAX_FILES_PER_SESSION:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum {settings.MAX_FILES_PER_SESSION} files per session",
+        )
+
+    upload_dir = os.path.join(settings.UPLOAD_DIR, session_id)
+    os.makedirs(upload_dir, exist_ok=True)
+    results: list[Document] = []
+
+    for file in files:
+        error = processor.validate_file(file.filename or "", file.size or 0)
+        if error:
+            raise HTTPException(status_code=400, detail=error)
+
+        doc_id = str(uuid.uuid4())
+        file_path = os.path.join(upload_dir, f"{doc_id}_{file.filename}")
+
+        content = await file.read()
+        with open(file_path, "wb") as f:
+            f.write(content)
+
+        try:
+            pages = processor.parse(file_path, file.filename or "unknown")
+            chunks = processor.chunk(pages)
+
+            doc = Document(
+                id=doc_id,
+                session_id=session_id,
+                filename=file.filename or "unknown",
+                file_size=file.size or 0,
+                page_count=len(pages),
+                chunk_count=len(chunks),
+                file_path=file_path,
+            )
+            await repo.create(doc)
+            results.append(doc)
+        except Exception as e:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+            raise HTTPException(
+                status_code=422,
+                detail=f"Failed to process {file.filename}: {str(e)}",
+            )
+
+    return results
+
+
+@router.get("/documents", response_model=list[DocumentResponse])
+async def list_documents(
+    session_id: str = Depends(get_session_id),
+    repo: DocumentRepository = Depends(get_repository),
+):
+    return await repo.get_by_session(session_id)
+
+
+@router.get("/documents/{doc_id}/file")
+async def get_document_file(
+    doc_id: str,
+    session_id: str = Depends(get_session_id),
+    repo: DocumentRepository = Depends(get_repository),
+):
+    doc = await repo.get_by_id(doc_id)
+    if not doc or doc.session_id != session_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return FileResponse(doc.file_path, filename=doc.filename)
+
+
+@router.delete("/documents/{doc_id}")
+async def delete_document(
+    doc_id: str,
+    session_id: str = Depends(get_session_id),
+    repo: DocumentRepository = Depends(get_repository),
+):
+    doc = await repo.get_by_id(doc_id)
+    if not doc or doc.session_id != session_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if os.path.exists(doc.file_path):
+        os.remove(doc.file_path)
+    await repo.delete_by_id(doc_id)
+    return {"status": "deleted"}
+
+
+@router.delete("/session")
+async def clear_session(
+    session_id: str = Depends(get_session_id),
+    repo: DocumentRepository = Depends(get_repository),
+):
+    docs = await repo.get_by_session(session_id)
+    for doc in docs:
+        if os.path.exists(doc.file_path):
+            os.remove(doc.file_path)
+
+    session_dir = os.path.join(settings.UPLOAD_DIR, session_id)
+    if os.path.exists(session_dir):
+        shutil.rmtree(session_dir)
+
+    count = await repo.delete_by_session(session_id)
+    return {"status": "cleared", "deleted_count": count}
