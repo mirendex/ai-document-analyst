@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FileX, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileSearch, FileX, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import "react-pdf/dist/Page/AnnotationLayer.css";
@@ -8,7 +8,7 @@ import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { getDocumentFileUrl, getDocumentPreviewContent, getSessionId } from "@/lib/api";
-import { DocumentPreviewPage } from "@/lib/types";
+import { DocumentPreviewBlock, DocumentPreviewPage } from "@/lib/types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
@@ -44,17 +44,117 @@ function buildHighlightPatterns(text: string) {
 
   if (normalized.length >= 18) {
     fragments.add(normalized.slice(0, 80));
+    fragments.add(normalized.slice(Math.max(0, Math.floor(normalized.length / 2) - 40), Math.floor(normalized.length / 2) + 40));
+    fragments.add(normalized.slice(Math.max(0, normalized.length - 80)));
   }
 
-  for (let index = 0; index < words.length - 2; index += 1) {
-    const fragment = words.slice(index, index + 3).join(" ");
-    if (fragment.length >= 12) {
+  for (let index = 0; index < words.length; index += 2) {
+    const fragment = words.slice(index, index + 5).join(" ");
+    if (fragment.length >= 16) {
       fragments.add(fragment);
     }
-    if (fragments.size >= 5) break;
+    if (fragments.size >= 8) break;
   }
 
-  return Array.from(fragments).map((fragment) => new RegExp(escapeRegExp(fragment), "ig"));
+  return Array.from(fragments)
+    .filter((fragment) => fragment.trim().length >= 8)
+    .map((fragment) => new RegExp(escapeRegExp(fragment.trim()), "ig"));
+}
+
+function buildSearchPattern(query: string) {
+  const normalized = query.trim();
+  if (!normalized) return null;
+  return new RegExp(escapeRegExp(normalized), "ig");
+}
+
+function collectRanges(text: string, patterns: RegExp[], kind: "source" | "search") {
+  const ranges: Array<{ start: number; end: number; kind: "source" | "search" }> = [];
+
+  for (const pattern of patterns) {
+    const regex = new RegExp(pattern.source, pattern.flags);
+    let match = regex.exec(text);
+    while (match) {
+      ranges.push({ start: match.index, end: match.index + match[0].length, kind });
+      if (match.index === regex.lastIndex) {
+        regex.lastIndex += 1;
+      }
+      match = regex.exec(text);
+    }
+  }
+
+  return ranges;
+}
+
+function renderHighlightedText(
+  text: string,
+  sourcePatterns: RegExp[],
+  searchPattern?: RegExp | null,
+  forceSource?: boolean,
+) {
+  const ranges = [
+    ...collectRanges(text, sourcePatterns, "source"),
+    ...(searchPattern ? collectRanges(text, [searchPattern], "search") : []),
+  ];
+
+  if (!ranges.length && !forceSource) {
+    return escapeHtml(text).replace(/\n/g, "<br />");
+  }
+
+  const boundaries = new Set<number>([0, text.length]);
+  for (const range of ranges) {
+    boundaries.add(range.start);
+    boundaries.add(range.end);
+  }
+
+  const ordered = Array.from(boundaries).sort((a, b) => a - b);
+  let html = "";
+
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const start = ordered[index];
+    const end = ordered[index + 1];
+    if (end <= start) continue;
+
+    const segment = text.slice(start, end);
+    const hasSource = forceSource || ranges.some((range) => range.kind === "source" && range.start < end && range.end > start);
+    const hasSearch = ranges.some((range) => range.kind === "search" && range.start < end && range.end > start);
+
+    let escaped = escapeHtml(segment).replace(/\n/g, "<br />");
+    if (!escaped) continue;
+
+    if (hasSource || hasSearch) {
+      const attrs = [
+        hasSource ? 'data-source-highlight="true"' : "",
+        hasSearch ? 'data-search-match="true"' : "",
+      ].filter(Boolean).join(" ");
+
+      let style = "border-radius:2px;padding:0 1px;";
+      if (hasSource && hasSearch) {
+        style += "background:rgba(249,115,22,0.35);box-shadow:0 0 0 1px rgba(249,115,22,0.2) inset;";
+      } else if (hasSource) {
+        style += "background:rgba(250,204,21,0.45);";
+      } else {
+        style += "background:rgba(59,130,246,0.18);";
+      }
+
+      escaped = `<mark ${attrs} style="${style}">${escaped}</mark>`;
+    }
+
+    html += escaped;
+  }
+
+  return html;
+}
+
+function getDocxBlockClass(block: DocumentPreviewBlock) {
+  if (block.kind !== "heading") {
+    return "text-sm leading-7 text-zinc-800";
+  }
+
+  const level = Math.min(Math.max(block.level ?? 1, 1), 6);
+  if (level === 1) return "text-2xl font-semibold leading-tight text-zinc-950";
+  if (level === 2) return "text-xl font-semibold leading-tight text-zinc-900";
+  if (level === 3) return "text-lg font-semibold leading-snug text-zinc-900";
+  return "text-base font-semibold leading-snug text-zinc-900";
 }
 
 export function PreviewPanel({ className }: PreviewPanelProps) {
@@ -66,7 +166,11 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const [previewPages, setPreviewPages] = useState<DocumentPreviewPage[]>([]);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [isPreviewLoading, setPreviewLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const [searchMatchCount, setSearchMatchCount] = useState(0);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const previewContentRef = useRef<HTMLDivElement | null>(null);
 
   const doc = documents.find((d) => d.id === previewDocId);
   const fileRequest = useMemo(
@@ -82,11 +186,20 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const effectivePage =
     activeSource && activeSource.docId === previewDocId ? activeSource.page : currentPage;
   const isPdf = doc?.filename.toLowerCase().endsWith(".pdf") ?? false;
+  const isDocx = doc?.filename.toLowerCase().endsWith(".docx") ?? false;
   const shouldHighlightActiveSource = activeSource?.docId === previewDocId;
-  const highlightPatterns = useMemo(
+  const sourcePatterns = useMemo(
     () => buildHighlightPatterns(shouldHighlightActiveSource ? activeSource?.text ?? "" : ""),
     [activeSource?.text, shouldHighlightActiveSource],
   );
+  const searchPattern = useMemo(() => buildSearchPattern(searchQuery), [searchQuery]);
+  const highlightPatterns = useMemo(
+    () => sourcePatterns,
+    [sourcePatterns],
+  );
+  const currentSearchDisplay = searchMatchCount
+    ? ((activeSearchIndex % searchMatchCount) + searchMatchCount) % searchMatchCount + 1
+    : 0;
   const highlightedItemIndexes = useMemo(() => {
     if (!activeSource || activeSource.docId !== previewDocId) {
       return new Set<number>();
@@ -107,10 +220,14 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
       const normalizedItem = normalizeForMatch(item);
       if (!normalizedItem) return;
 
+      const itemTerms = normalizedItem.split(" ").filter((term) => term.length >= 3);
+      const overlapCount = itemTerms.filter((term) => sourceTerms.has(term)).length;
+
       if (
         normalizedItem.length >= 4
           ? normalizedSource.includes(normalizedItem)
           : sourceTerms.has(normalizedItem)
+        || overlapCount >= Math.min(3, itemTerms.length)
       ) {
         matches.add(index);
       }
@@ -167,6 +284,10 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   }, [previewDocId]);
 
   useEffect(() => {
+    setActiveSearchIndex(0);
+  }, [searchQuery, previewDocId]);
+
+  useEffect(() => {
     if (!activeSource || activeSource.docId !== previewDocId) return;
     if (!highlightedItemIndexes.size) return;
 
@@ -191,33 +312,42 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     return () => window.cancelAnimationFrame(frame);
   }, [effectivePage, highlightPatterns, isPdf, shouldHighlightActiveSource, previewPages]);
 
+  useEffect(() => {
+    const container = previewContentRef.current;
+    if (!container) {
+      setSearchMatchCount(0);
+      return;
+    }
+
+    const matches = Array.from(container.querySelectorAll("[data-search-match='true']")) as HTMLElement[];
+    setSearchMatchCount(matches.length);
+
+    matches.forEach((node) => node.removeAttribute("data-active-search-match"));
+    if (!matches.length) return;
+
+    const nextIndex = ((activeSearchIndex % matches.length) + matches.length) % matches.length;
+    const activeMatch = matches[nextIndex];
+    activeMatch.setAttribute("data-active-search-match", "true");
+    activeMatch.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+  }, [activeSearchIndex, numPages, previewPages, scale, searchPattern, sourcePatterns, highlightedItemIndexes]);
+
   const customTextRenderer = useCallback(
     (pageNumber: number, { str, itemIndex }: { str: string; itemIndex: number }) => {
-      if (!highlightPatterns.length || !str.trim()) {
-        return escapeHtml(str);
-      }
-
-      let rendered = escapeHtml(str);
-
-      for (const pattern of highlightPatterns) {
-        rendered = rendered.replace(
-          pattern,
-          (match) => `<mark style="background:rgba(253,224,71,0.6);border-radius:2px">${match}</mark>`,
-        );
-      }
-
-      if (
+      const isSourceMatch = !!(
         activeSource &&
         activeSource.docId === previewDocId &&
         activeSource.page === pageNumber &&
         highlightedItemIndexes.has(itemIndex)
-      ) {
-        return `<mark data-source-highlight="true" style="background:rgba(250,204,21,0.7);border-radius:2px;padding:0 1px">${rendered}</mark>`;
-      }
+      );
 
-      return rendered;
+      return renderHighlightedText(
+        str,
+        highlightPatterns,
+        searchPattern,
+        isSourceMatch,
+      );
     },
-    [activeSource, highlightPatterns, highlightedItemIndexes, previewDocId],
+    [activeSource, highlightPatterns, highlightedItemIndexes, previewDocId, searchPattern],
   );
 
   const handlePageChange = (nextPage: number) => {
@@ -227,22 +357,8 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     scrollToPage(clampedPage);
   };
 
-  const renderTextPreview = (page: DocumentPreviewPage) => {
-    let rendered = escapeHtml(page.text);
-
-    if (!shouldHighlightActiveSource) {
-      return rendered.replace(/\n/g, "<br />");
-    }
-
-    for (const pattern of highlightPatterns) {
-      rendered = rendered.replace(
-        pattern,
-        (match) => `<mark data-source-highlight="true" style="background:rgba(250,204,21,0.45);border-radius:2px;padding:0 1px">${match}</mark>`,
-      );
-    }
-
-    return rendered.replace(/\n/g, "<br />");
-  };
+  const renderTextPreview = (text: string, forceSource = false) =>
+    renderHighlightedText(text, highlightPatterns, searchPattern, forceSource);
 
   if (!previewDocId || !doc) {
     return (
@@ -276,7 +392,28 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-2">
+      <div className="flex items-center gap-2 border-b border-zinc-200 bg-white px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2">
+          <Search className="h-4 w-4 shrink-0 text-zinc-400" />
+          <input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search in preview"
+            className="w-full min-w-0 bg-transparent text-xs text-zinc-800 outline-none placeholder:text-zinc-400"
+          />
+        </div>
+        <span className="min-w-12 text-right text-[11px] text-zinc-500">
+          {searchMatchCount ? `${currentSearchDisplay}/${searchMatchCount}` : "0/0"}
+        </span>
+        <Button variant="ghost" size="icon" onClick={() => setActiveSearchIndex((value) => value - 1)} disabled={searchMatchCount === 0}>
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <Button variant="ghost" size="icon" onClick={() => setActiveSearchIndex((value) => value + 1)} disabled={searchMatchCount === 0}>
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+
+      <div ref={previewContentRef} className="min-h-0 flex-1 overflow-auto p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-2">
         {isPdf ? (
           <Document
             file={fileRequest}
@@ -337,13 +474,22 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
                   effectivePage === page.page_number && "border-yellow-300 bg-yellow-50/40",
                 )}
               >
-                <div className="mb-3 text-xs font-medium text-zinc-500">
-                  {doc.filename.toLowerCase().endsWith(".txt") ? "Text content" : `Section ${page.page_number}`}
+                <div className="mb-4 flex items-center gap-2 text-xs font-medium text-zinc-500">
+                  <FileSearch className="h-3.5 w-3.5" />
+                  <span>{isDocx ? `Document section ${page.page_number}` : "Text content"}</span>
                 </div>
-                <div
-                  className="text-sm leading-6 text-zinc-800"
-                  dangerouslySetInnerHTML={{ __html: renderTextPreview(page) }}
-                />
+
+                <div className="space-y-4">
+                  {(page.blocks.length ? page.blocks : [{ kind: "paragraph", text: page.text }]).map((block, index) => {
+                    return (
+                      <div
+                        key={`${page.page_number}-${index}`}
+                        className={cn("whitespace-pre-wrap", getDocxBlockClass(block))}
+                        dangerouslySetInnerHTML={{ __html: renderTextPreview(block.text) }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </div>

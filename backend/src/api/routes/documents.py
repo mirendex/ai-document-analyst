@@ -14,7 +14,7 @@ from src.api.dependencies import (
 from src.config import settings
 from src.database.repository import DocumentRepository
 from src.models.db_models import Document
-from src.models.schemas import DocumentPreviewPage, DocumentPreviewResponse, DocumentResponse
+from src.models.schemas import DocumentPreviewBlock, DocumentPreviewPage, DocumentPreviewResponse, DocumentResponse
 from src.services.document_processor import DocumentProcessor
 from src.services.vector_store import VectorStore
 
@@ -110,10 +110,17 @@ async def get_document_content(
     if not doc or doc.session_id != session_id:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    pages = processor.parse(doc.file_path, doc.filename)
+    pages = processor.build_preview(doc.file_path, doc.filename)
     return DocumentPreviewResponse(
         pages=[
-            DocumentPreviewPage(page_number=page.page_number, text=page.text)
+            DocumentPreviewPage(
+                page_number=page.page_number,
+                text=page.text,
+                blocks=[
+                    DocumentPreviewBlock(kind=block.kind, text=block.text, level=block.level)
+                    for block in page.blocks
+                ],
+            )
             for page in pages
         ]
     )

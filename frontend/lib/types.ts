@@ -16,6 +16,13 @@ export interface Source {
 export interface DocumentPreviewPage {
   page_number: number;
   text: string;
+  blocks: DocumentPreviewBlock[];
+}
+
+export interface DocumentPreviewBlock {
+  kind: "heading" | "paragraph" | string;
+  text: string;
+  level?: number | null;
 }
 
 export interface DocumentPreviewResponse {

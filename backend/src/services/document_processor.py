@@ -23,6 +23,21 @@ class TextChunk:
     chunk_index: int
 
 
+@dataclass
+class PreviewBlock:
+    kind: str
+    text: str
+    level: int | None = None
+
+
+@dataclass
+class PreviewPage:
+    text: str
+    page_number: int
+    filename: str
+    blocks: list[PreviewBlock]
+
+
 class DocumentProcessor:
     SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".docx"}
 
@@ -70,6 +85,24 @@ class DocumentProcessor:
                 idx += 1
         return chunks
 
+    def build_preview(self, file_path: str, filename: str) -> list[PreviewPage]:
+        ext = Path(filename).suffix.lower()
+        if ext == ".pdf":
+            return [
+                PreviewPage(
+                    text=page.text,
+                    page_number=page.page_number,
+                    filename=page.filename,
+                    blocks=[PreviewBlock(kind="paragraph", text=page.text)],
+                )
+                for page in self._parse_pdf(file_path, filename)
+            ]
+        if ext == ".docx":
+            return self._build_docx_preview(file_path, filename)
+        if ext == ".txt":
+            return self._build_txt_preview(file_path, filename)
+        raise ValueError(f"Unsupported format: {ext}")
+
     def _parse_pdf(self, file_path: str, filename: str) -> list[PageContent]:
         pages: list[PageContent] = []
         with open(file_path, "rb") as f:
@@ -95,3 +128,54 @@ class DocumentProcessor:
         if text.strip():
             return [PageContent(text=text, page_number=1, filename=filename)]
         return []
+
+    def _build_docx_preview(self, file_path: str, filename: str) -> list[PreviewPage]:
+        doc = DocxDocument(file_path)
+        blocks: list[PreviewBlock] = []
+
+        for paragraph in doc.paragraphs:
+            text = paragraph.text.strip()
+            if not text:
+                continue
+
+            style_name = (paragraph.style.name if paragraph.style else "").lower()
+            if style_name.startswith("heading"):
+                level_text = "".join(ch for ch in style_name if ch.isdigit())
+                level = int(level_text) if level_text else 1
+                blocks.append(PreviewBlock(kind="heading", text=text, level=level))
+            else:
+                blocks.append(PreviewBlock(kind="paragraph", text=text))
+
+        if not blocks:
+            return []
+
+        return [
+            PreviewPage(
+                text="\n\n".join(block.text for block in blocks),
+                page_number=1,
+                filename=filename,
+                blocks=blocks,
+            )
+        ]
+
+    def _build_txt_preview(self, file_path: str, filename: str) -> list[PreviewPage]:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+
+        cleaned = text.strip()
+        if not cleaned:
+            return []
+
+        paragraphs = [segment.strip() for segment in cleaned.split("\n\n") if segment.strip()]
+        blocks = [PreviewBlock(kind="paragraph", text=segment) for segment in paragraphs] or [
+            PreviewBlock(kind="paragraph", text=cleaned)
+        ]
+
+        return [
+            PreviewPage(
+                text=cleaned,
+                page_number=1,
+                filename=filename,
+                blocks=blocks,
+            )
+        ]

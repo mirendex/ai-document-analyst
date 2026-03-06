@@ -13,3 +13,12 @@ body {
 .react-pdf__Page__textContent {
   user-select: text;
 }
+
+[data-search-match="true"] {
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-active-search-match="true"] {
+  background: rgba(37, 99, 235, 0.28) !important;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35) inset;
+}

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.config import settings
 
@@ -16,9 +16,16 @@ class DocumentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DocumentPreviewBlock(BaseModel):
+    kind: str
+    text: str
+    level: int | None = None
+
+
 class DocumentPreviewPage(BaseModel):
     page_number: int
     text: str
+    blocks: list[DocumentPreviewBlock] = Field(default_factory=list)
 
 
 class DocumentPreviewResponse(BaseModel):

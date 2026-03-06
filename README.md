@@ -1,6 +1,6 @@
 # AI Document Analyst
 
-Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questions in natural language, and get answers with highlighted citations pointing to the exact source location.
+Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questions in natural language, and inspect highlighted source passages in a searchable preview pane.
 
 ## Features
 
@@ -9,7 +9,10 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 - Three-step processing status for parsing, chunking, and embeddings
 - Streaming AI answers powered by OpenRouter
 - Answers cite exact page numbers from the source documents
-- Click a citation to scroll to and highlight the matching excerpt in the PDF preview
+- Click a citation to jump to the referenced location and highlight the matching excerpt
+- Preview PDF, DOCX, and TXT files in the right-side pane
+- Search inside the preview pane and jump through matches
+- Resize the desktop preview pane by dragging its left edge
 - Switch between Gemini 2.5 Flash, Claude Sonnet, and GPT-4.1 Mini in the header
 - Responsive layout with mobile tabs for Files, Chat, and Document
 - Session-isolated with one-click session reset
@@ -46,7 +49,8 @@ Open [http://localhost](http://localhost).
 2. Watch the processing states for parsing, chunking, and embeddings.
 3. Ask a question about the uploaded content.
 4. Expand the source list below the answer.
-5. Click a source card to jump to the referenced page and highlight the excerpt.
+5. Click a source card to jump to the referenced page or section and highlight the excerpt.
+6. Use preview search to find keywords or cycle through matches.
 
 ### Local Development
 
@@ -92,6 +96,8 @@ All settings via `.env` (see `.env.example`):
 |---|---|---|
 | POST | `/upload` | Upload one or more files |
 | GET | `/documents` | List documents in session |
+| GET | `/documents/{id}/content` | Get parsed preview content for DOCX/TXT/PDF |
+| GET | `/documents/{id}/file` | Get the original file for PDF preview/download |
 | DELETE | `/documents/{id}` | Delete a document |
 | POST | `/chat` | SSE streaming chat |
 | DELETE | `/session` | Clear all session data |
@@ -106,9 +112,11 @@ All endpoints require the `X-Session-ID` header.
 3. **Embed** — vectorize via OpenRouter embedding model
 4. **Store** — vectors in ChromaDB, metadata in SQLite
 5. **Query** — cosine similarity search → top-5 chunks → GPT prompt → SSE stream
+6. **Preview** — render PDF pages or structured DOCX/TXT content with search and citation highlighting
 
 ## Deployment notes
 
 - `docker-compose.yml` starts `backend`, `frontend`, `nginx`, and a dedicated `chromadb` service.
 - The frontend build is standalone and ready for container deployment.
 - CI runs backend linting and tests plus frontend linting and production build.
+- Desktop users can resize the preview pane; mobile users switch panes with the bottom navigation.
