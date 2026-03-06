@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.database.repository import DocumentRepository
 from src.database.session import get_db
+from src.services.chat_service import ChatService
 from src.services.document_processor import DocumentProcessor
 from src.services.embedding_service import EmbeddingService
 from src.services.vector_store import VectorStore
@@ -41,3 +42,9 @@ async def get_repository(
     db: AsyncSession = Depends(get_db),
 ) -> DocumentRepository:
     return DocumentRepository(db)
+
+
+def get_chat_service(
+    vector_store: VectorStore = Depends(get_vector_store),
+) -> ChatService:
+    return ChatService(vector_store)
