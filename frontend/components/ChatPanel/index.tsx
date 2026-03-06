@@ -180,9 +180,9 @@ export function ChatPanel({ className }: ChatPanelProps) {
       </div>
 
       <div className="border-t border-zinc-200 bg-white p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] md:pb-3">
-        <div className="flex items-end gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 focus-within:border-zinc-500">
+        <div className="flex items-center gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 focus-within:border-zinc-500">
           <textarea
-            className="flex-1 resize-none bg-transparent text-sm text-zinc-800 placeholder-zinc-400 outline-none"
+            className="block h-8 min-h-8 flex-1 resize-none overflow-y-auto bg-transparent py-0 text-sm leading-8 text-zinc-800 placeholder-zinc-400 outline-none"
             placeholder={documents.length === 0 ? "Upload documents first..." : "Ask a question..."}
             rows={1}
             value={input}
@@ -190,7 +190,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
             onChange={(e) => {
               setInput(e.target.value);
               e.target.style.height = "auto";
-              e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
+              e.target.style.height = Math.max(32, Math.min(e.target.scrollHeight, 120)) + "px";
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -199,7 +199,12 @@ export function ChatPanel({ className }: ChatPanelProps) {
               }
             }}
           />
-          <Button size="icon" onClick={sendMessage} disabled={!input.trim() || isChatLoading || documents.length === 0}>
+          <Button
+            size="icon"
+            className="shrink-0 self-center"
+            onClick={sendMessage}
+            disabled={!input.trim() || isChatLoading || documents.length === 0}
+          >
             <Send className="h-4 w-4" />
           </Button>
         </div>
