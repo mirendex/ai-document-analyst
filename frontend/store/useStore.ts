@@ -1,7 +1,9 @@
 "use client";
 import { create } from "zustand";
 import { DEFAULT_MODEL } from "@/lib/config";
-import { Document, Message, Source } from "@/lib/types";
+import { Document, Message } from "@/lib/types";
+
+type MobileTab = "files" | "chat" | "preview";
 
 interface ActiveSource {
   docId: string;
@@ -18,6 +20,7 @@ interface AppState {
   isChatLoading: boolean;
   activeSource: ActiveSource | null;
   previewDocId: string | null;
+  mobileTab: MobileTab;
 
   setDocuments: (docs: Document[]) => void;
   addDocument: (doc: Document) => void;
@@ -29,6 +32,7 @@ interface AppState {
   setChatLoading: (v: boolean) => void;
   setActiveSource: (src: ActiveSource | null) => void;
   setPreviewDocId: (id: string | null) => void;
+  setMobileTab: (tab: MobileTab) => void;
   clearChat: () => void;
   clearAll: () => void;
 }
@@ -41,6 +45,7 @@ export const useStore = create<AppState>((set) => ({
   isChatLoading: false,
   activeSource: null,
   previewDocId: null,
+  mobileTab: "chat",
 
   setDocuments: (docs) => set({ documents: docs }),
   addDocument: (doc) => set((s) => ({ documents: [...s.documents, doc] })),
@@ -61,7 +66,14 @@ export const useStore = create<AppState>((set) => ({
   setChatLoading: (v) => set({ isChatLoading: v }),
   setActiveSource: (src) => set({ activeSource: src }),
   setPreviewDocId: (id) => set({ previewDocId: id }),
+  setMobileTab: (tab) => set({ mobileTab: tab }),
   clearChat: () => set({ messages: [] }),
   clearAll: () =>
-    set({ documents: [], messages: [], activeSource: null, previewDocId: null }),
+    set({
+      documents: [],
+      messages: [],
+      activeSource: null,
+      previewDocId: null,
+      mobileTab: "chat",
+    }),
 }));

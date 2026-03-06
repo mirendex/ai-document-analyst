@@ -1,16 +1,78 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileText, Trash2, UploadCloud, X } from "lucide-react";
-import { uploadFiles, deleteDocument, listDocuments } from "@/lib/api";
+import { uploadFiles, deleteDocument, listDocuments, clearSession } from "@/lib/api";
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 
-export function FilePanel() {
-  const { documents, setDocuments, addDocument, removeDocument, isUploading, setUploading, setPreviewDocId, previewDocId } = useStore();
+const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
+
+interface FilePanelProps {
+  className?: string;
+}
+
+export function FilePanel({ className }: FilePanelProps) {
+  const {
+    documents,
+    setDocuments,
+    addDocument,
+    removeDocument,
+    isUploading,
+    setUploading,
+    setPreviewDocId,
+    previewDocId,
+    clearAll,
+    setMobileTab,
+  } = useStore();
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stageIndex, setStageIndex] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadDocuments = async () => {
+      try {
+        const docs = await listDocuments();
+        if (!active) return;
+        setDocuments(docs);
+        const currentPreviewDocId = useStore.getState().previewDocId;
+        const hasCurrentPreview = docs.some((doc) => doc.id === currentPreviewDocId);
+        if (docs.length > 0 && !hasCurrentPreview) {
+          setPreviewDocId(docs[0].id);
+        }
+      } catch {
+        if (active) {
+          setDocuments([]);
+        }
+      }
+    };
+
+    void loadDocuments();
+
+    return () => {
+      active = false;
+    };
+  }, [setDocuments, setPreviewDocId]);
+
+  useEffect(() => {
+    if (!isUploading) {
+      setStageIndex(null);
+      return;
+    }
+
+    setStageIndex(0);
+    const timer = window.setInterval(() => {
+      setStageIndex((current) => {
+        if (current === null) return 0;
+        return Math.min(current + 1, STAGES.length - 1);
+      });
+    }, 900);
+
+    return () => window.clearInterval(timer);
+  }, [isUploading]);
 
   const handleFiles = useCallback(
     async (files: FileList | null) => {
@@ -20,13 +82,17 @@ export function FilePanel() {
       try {
         const uploaded = await uploadFiles(Array.from(files));
         for (const doc of uploaded) addDocument(doc);
+        if (uploaded[0]) {
+          setPreviewDocId(uploaded[0].id);
+          setMobileTab("preview");
+        }
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Upload failed");
       } finally {
         setUploading(false);
       }
     },
-    [addDocument, setUploading],
+    [addDocument, setMobileTab, setPreviewDocId, setUploading],
   );
 
   const onDrop = useCallback(
@@ -41,15 +107,28 @@ export function FilePanel() {
   const handleDelete = async (id: string) => {
     try {
       await deleteDocument(id);
+      const remainingDocuments = documents.filter((doc) => doc.id !== id);
       removeDocument(id);
-      if (previewDocId === id) setPreviewDocId(null);
+      const previewDocId = useStore.getState().previewDocId;
+      if (previewDocId === id) {
+        setPreviewDocId(remainingDocuments[0]?.id ?? null);
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Delete failed");
     }
   };
 
+  const handleClearSession = async () => {
+    try {
+      await clearSession();
+      clearAll();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Session reset failed");
+    }
+  };
+
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-zinc-200 bg-white">
+    <aside className={cn("flex h-full w-full shrink-0 flex-col border-r border-zinc-200 bg-white md:w-64", className)}>
       <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
         <span className="text-sm font-semibold text-zinc-800">Documents</span>
         <span className="text-xs text-zinc-500">{documents.length}/5</span>
@@ -88,6 +167,32 @@ export function FilePanel() {
           onChange={(e) => handleFiles(e.target.files)}
         />
 
+        {isUploading && stageIndex !== null && (
+          <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+            <div className="h-2 overflow-hidden rounded-full bg-zinc-200">
+              <div
+                className="h-full rounded-full bg-zinc-900 transition-all"
+                style={{ width: `${((stageIndex + 1) / STAGES.length) * 100}%` }}
+              />
+            </div>
+            <div className="mt-3 flex flex-col gap-2 text-xs text-zinc-500">
+              {STAGES.map((stage, index) => (
+                <div key={stage} className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      index <= stageIndex ? "bg-zinc-900" : "bg-zinc-300",
+                    )}
+                  />
+                  <span className={index === stageIndex ? "text-zinc-900" : undefined}>
+                    {stage}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="flex items-start gap-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-600">
             <span className="flex-1">{error}</span>
@@ -108,7 +213,10 @@ export function FilePanel() {
                 "group flex cursor-pointer items-start gap-2 rounded-md px-2 py-2 hover:bg-zinc-50",
                 previewDocId === doc.id && "bg-zinc-100",
               )}
-              onClick={() => setPreviewDocId(doc.id)}
+              onClick={() => {
+                setPreviewDocId(doc.id);
+                setMobileTab("preview");
+              }}
             >
               <FileText className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
               <div className="min-w-0 flex-1">
@@ -127,6 +235,17 @@ export function FilePanel() {
             </li>
           ))}
         </ul>
+      </div>
+
+      <div className="border-t border-zinc-200 p-3">
+        <Button
+          variant="outline"
+          className="w-full"
+          onClick={handleClearSession}
+          disabled={documents.length === 0}
+        >
+          Clear session
+        </Button>
       </div>
     </aside>
   );

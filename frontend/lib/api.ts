@@ -16,6 +16,10 @@ function headers(): Record<string, string> {
   return { "X-Session-ID": getSessionId() };
 }
 
+export function getSessionHeaders(): Record<string, string> {
+  return headers();
+}
+
 export async function uploadFiles(files: File[]): Promise<Document[]> {
   const form = new FormData();
   for (const file of files) form.append("files", file);
@@ -54,7 +58,14 @@ export async function clearSession(): Promise<void> {
 }
 
 export function getDocumentFileUrl(id: string): string {
-  return `${BACKEND_URL}/documents/${id}/file?session=${getSessionId()}`;
+  return `${BACKEND_URL}/documents/${id}/file`;
+}
+
+export function getDocumentFileRequest(id: string) {
+  return {
+    url: getDocumentFileUrl(id),
+    httpHeaders: headers(),
+  };
 }
 
 export function streamChat(
@@ -65,49 +76,44 @@ export function streamChat(
   onDone: () => void,
   onError: (err: string) => void,
 ): () => void {
-  const controller = new AbortController();
+  const params = new URLSearchParams({
+    question,
+    model,
+    session_id: getSessionId(),
+  });
+  const eventSource = new EventSource(`${BACKEND_URL}/chat/stream?${params.toString()}`);
+  let closed = false;
 
-  const run = async () => {
-    const res = await fetch(`${BACKEND_URL}/chat`, {
-      method: "POST",
-      headers: { ...headers(), "Content-Type": "application/json" },
-      body: JSON.stringify({ question, model }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: res.statusText }));
-      onError(err.detail || "Chat failed");
-      return;
-    }
-
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        try {
-          const data = JSON.parse(line.slice(6));
-          if (data.type === "token") onToken(data.content);
-          else if (data.type === "sources") onSources(data.sources);
-          else if (data.type === "done") onDone();
-          else if (data.type === "error") onError(data.message);
-        } catch {}
+  eventSource.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      if (data.type === "token") onToken(data.content);
+      else if (data.type === "sources") onSources(data.sources);
+      else if (data.type === "done") {
+        closed = true;
+        eventSource.close();
+        onDone();
+      } else if (data.type === "error") {
+        closed = true;
+        eventSource.close();
+        onError(data.message);
       }
+    } catch {
+      closed = true;
+      eventSource.close();
+      onError("Invalid stream payload");
     }
   };
 
-  run().catch((err) => {
-    if (err.name !== "AbortError") onError(String(err));
-  });
+  eventSource.onerror = () => {
+    if (closed) return;
+    closed = true;
+    eventSource.close();
+    onError("Chat stream failed");
+  };
 
-  return () => controller.abort();
+  return () => {
+    closed = true;
+    eventSource.close();
+  };
 }

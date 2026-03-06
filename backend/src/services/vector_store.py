@@ -22,11 +22,22 @@ chroma_posthog.posthog.capture = lambda *args, **kwargs: None
 
 class VectorStore:
     def __init__(self, embedding_service: EmbeddingService):
-        os.makedirs(settings.CHROMA_PATH, exist_ok=True)
-        self.client = chromadb.PersistentClient(
-            path=settings.CHROMA_PATH,
-            settings=ChromaSettings(anonymized_telemetry=False),
-        )
+        chroma_settings = ChromaSettings(anonymized_telemetry=False)
+
+        if settings.CHROMA_HOST:
+            self.client = chromadb.HttpClient(
+                host=settings.CHROMA_HOST,
+                port=settings.CHROMA_PORT,
+                ssl=settings.CHROMA_SSL,
+                settings=chroma_settings,
+            )
+        else:
+            os.makedirs(settings.CHROMA_PATH, exist_ok=True)
+            self.client = chromadb.PersistentClient(
+                path=settings.CHROMA_PATH,
+                settings=chroma_settings,
+            )
+
         self.embedding_service = embedding_service
 
     def _collection_name(self, session_id: str) -> str:

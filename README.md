@@ -5,11 +5,14 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 ## Features
 
 - Upload up to 5 documents (PDF, DOCX, TXT, max 50 MB each)
+- Restore uploaded documents for the current browser session
+- Three-step processing status for parsing, chunking, and embeddings
 - Streaming AI answers powered by OpenRouter
 - Answers cite exact page numbers from the source documents
-- Click a citation to jump to and highlight the excerpt in the PDF preview
+- Click a citation to scroll to and highlight the matching excerpt in the PDF preview
 - Switch between Gemini 2.5 Flash, Claude Sonnet, and GPT-4.1 Mini in the header
-- Session-isolated — no login required
+- Responsive layout with mobile tabs for Files, Chat, and Document
+- Session-isolated with one-click session reset
 
 ## Tech Stack
 
@@ -17,8 +20,8 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 |---|---|
 | Backend | Python 3.12, FastAPI, ChromaDB, SQLAlchemy + aiosqlite |
 | AI | OpenRouter (chat + embeddings via single API key) |
-| Frontend | Next.js 15, TypeScript, Tailwind CSS, Zustand, react-pdf |
-| Infra | Docker Compose, nginx |
+| Frontend | Next.js 16, TypeScript, Tailwind CSS, Zustand, react-pdf |
+| Infra | Docker Compose, nginx, ChromaDB service |
 
 ## Quick Start
 
@@ -36,6 +39,14 @@ docker compose up --build
 ```
 
 Open [http://localhost](http://localhost).
+
+### Demo flow
+
+1. Upload a PDF, DOCX, or TXT file.
+2. Watch the processing states for parsing, chunking, and embeddings.
+3. Ask a question about the uploaded content.
+4. Expand the source list below the answer.
+5. Click a source card to jump to the referenced page and highlight the excerpt.
 
 ### Local Development
 
@@ -69,6 +80,8 @@ All settings via `.env` (see `.env.example`):
 | `OPENROUTER_API_KEY` | — | Required. Single key for chat and embeddings |
 | `CHAT_MODEL` | `google/gemini-2.5-flash` | Default chat model |
 | `EMBEDDING_MODEL` | `qwen/qwen3-embedding-8b` | Embedding model |
+| `CHROMA_HOST` | empty | Optional remote ChromaDB host |
+| `CHROMA_PORT` | `8000` | Remote ChromaDB port |
 | `MAX_FILE_SIZE_MB` | `50` | Max upload size per file |
 | `MAX_FILES_PER_SESSION` | `5` | Max documents per session |
 | `MIN_RELEVANCE_SCORE` | `0.7` | Cosine similarity threshold |
@@ -93,3 +106,9 @@ All endpoints require the `X-Session-ID` header.
 3. **Embed** — vectorize via OpenRouter embedding model
 4. **Store** — vectors in ChromaDB, metadata in SQLite
 5. **Query** — cosine similarity search → top-5 chunks → GPT prompt → SSE stream
+
+## Deployment notes
+
+- `docker-compose.yml` starts `backend`, `frontend`, `nginx`, and a dedicated `chromadb` service.
+- The frontend build is standalone and ready for container deployment.
+- CI runs backend linting and tests plus frontend linting and production build.

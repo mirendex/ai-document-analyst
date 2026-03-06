@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     CHAT_MODEL: str = "google/gemini-2.5-flash"
     EMBEDDING_MODEL: str = "qwen/qwen3-embedding-8b"
     LOCAL_EMBEDDING_DIM: int = 256
+    CHROMA_HOST: str = ""
+    CHROMA_PORT: int = 8000
+    CHROMA_SSL: bool = False
     CHROMA_PATH: str = "./data/chroma"
     SQLITE_PATH: str = "./data/db.sqlite"
     UPLOAD_DIR: str = "./data/uploads"

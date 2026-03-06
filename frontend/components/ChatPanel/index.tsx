@@ -8,8 +8,25 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { Source } from "@/lib/types";
 
-export function ChatPanel() {
-  const { messages, model, isChatLoading, documents, setModel, addMessage, updateLastMessage, setChatLoading, clearChat, setPreviewDocId, setActiveSource } = useStore();
+interface ChatPanelProps {
+  className?: string;
+}
+
+export function ChatPanel({ className }: ChatPanelProps) {
+  const {
+    messages,
+    model,
+    isChatLoading,
+    documents,
+    setModel,
+    addMessage,
+    updateLastMessage,
+    setChatLoading,
+    clearChat,
+    setPreviewDocId,
+    setActiveSource,
+    setMobileTab,
+  } = useStore();
   const [input, setInput] = useState("");
   const [expandedSources, setExpandedSources] = useState<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -19,12 +36,15 @@ export function ChatPanel() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  useEffect(() => () => abortRef.current?.(), []);
+
   const sendMessage = () => {
     const q = input.trim();
     if (!q || isChatLoading) return;
     if (documents.length === 0) return;
 
     setInput("");
+    setMobileTab("chat");
     const userMsgId = crypto.randomUUID();
     const asstMsgId = crypto.randomUUID();
     addMessage({ id: userMsgId, role: "user", content: q });
@@ -60,20 +80,24 @@ export function ChatPanel() {
     if (doc) {
       setPreviewDocId(doc.id);
       setActiveSource({ docId: doc.id, filename: source.file, page: source.page, text: source.text });
+      setMobileTab("preview");
     }
   };
 
   const toggleSources = (msgId: string) => {
     setExpandedSources((prev) => {
       const next = new Set(prev);
-      next.has(msgId) ? next.delete(msgId) : next.add(msgId);
+      if (next.has(msgId)) {
+        next.delete(msgId);
+      } else {
+        next.add(msgId);
+      }
       return next;
     });
   };
 
   return (
-    <div className="flex h-full flex-1 flex-col overflow-hidden">
-      {/* Header */}
+    <div className={cn("flex h-full flex-1 flex-col overflow-hidden", className)}>
       <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-4 py-2">
         <h1 className="text-sm font-semibold text-zinc-800">AI Document Analyst</h1>
         <div className="flex items-center gap-2">
@@ -92,7 +116,6 @@ export function ChatPanel() {
         </div>
       </header>
 
-      {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {messages.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center">
@@ -156,7 +179,6 @@ export function ChatPanel() {
         </div>
       </div>
 
-      {/* Input */}
       <div className="border-t border-zinc-200 bg-white p-3">
         <div className="flex items-end gap-2 rounded-xl border border-zinc-300 bg-zinc-50 px-3 py-2 focus-within:border-zinc-500">
           <textarea
