@@ -22,14 +22,16 @@ Rules:
 class ChatService:
     def __init__(self, vector_store: VectorStore):
         self.vector_store = vector_store
-        self.client = AsyncOpenAI(
-            api_key=settings.OPENROUTER_API_KEY,
-            base_url="https://openrouter.ai/api/v1",
-            default_headers={
-                "HTTP-Referer": "https://github.com/popa098/ai-document-analyst",
-                "X-Title": "AI Document Analyst",
-            },
-        )
+        self.client = None
+        if settings.OPENROUTER_API_KEY:
+            self.client = AsyncOpenAI(
+                api_key=settings.OPENROUTER_API_KEY,
+                base_url="https://openrouter.ai/api/v1",
+                default_headers={
+                    "HTTP-Referer": "https://github.com/popa098/ai-document-analyst",
+                    "X-Title": "AI Document Analyst",
+                },
+            )
 
     async def stream_answer(
         self,
@@ -51,6 +53,11 @@ class ChatService:
 
         context = self._build_context(chunks)
         sources = self._extract_sources(chunks)
+
+        if self.client is None:
+            yield self._event("error", {"message": "OPENROUTER_API_KEY is not configured."})
+            yield self._event("done", {})
+            return
 
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -77,6 +84,7 @@ class ChatService:
         except Exception as e:
             logger.exception("Streaming error")
             yield self._event("error", {"message": str(e)})
+            yield self._event("done", {})
             return
 
         yield self._event("sources", {"sources": sources})

@@ -1,19 +1,32 @@
 import logging
 import os
+import re
+
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "FALSE")
+os.environ.setdefault("CHROMA_OTEL_GRANULARITY", "none")
 
 import chromadb
+from chromadb.config import Settings as ChromaSettings
+from chromadb.telemetry.product import posthog as chroma_posthog
 
 from src.config import settings
 from src.services.document_processor import TextChunk
 from src.services.embedding_service import EmbeddingService
 
 logger = logging.getLogger(__name__)
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+
+chroma_posthog.posthog.disabled = True
+chroma_posthog.posthog.capture = lambda *args, **kwargs: None
 
 
 class VectorStore:
     def __init__(self, embedding_service: EmbeddingService):
         os.makedirs(settings.CHROMA_PATH, exist_ok=True)
-        self.client = chromadb.PersistentClient(path=settings.CHROMA_PATH)
+        self.client = chromadb.PersistentClient(
+            path=settings.CHROMA_PATH,
+            settings=ChromaSettings(anonymized_telemetry=False),
+        )
         self.embedding_service = embedding_service
 
     def _collection_name(self, session_id: str) -> str:
@@ -26,10 +39,8 @@ class VectorStore:
         if not chunks:
             return
 
-        collection = self.client.get_or_create_collection(
-            name=self._collection_name(session_id),
-            metadata={"hnsw:space": "cosine"},
-        )
+        collection_name = self._collection_name(session_id)
+        collection = self._get_or_create_collection(collection_name)
 
         texts = [c.text for c in chunks]
         embeddings = await self.embedding_service.embed_texts(texts)
@@ -46,14 +57,34 @@ class VectorStore:
         ]
 
         batch_size = 100
-        for i in range(0, len(ids), batch_size):
-            end = i + batch_size
-            collection.add(
-                ids=ids[i:end],
-                embeddings=embeddings[i:end],
-                documents=texts[i:end],
-                metadatas=metadatas[i:end],
+        try:
+            for i in range(0, len(ids), batch_size):
+                end = i + batch_size
+                collection.add(
+                    ids=ids[i:end],
+                    embeddings=embeddings[i:end],
+                    documents=texts[i:end],
+                    metadatas=metadatas[i:end],
+                )
+        except Exception as exc:
+            if not self._is_dimension_mismatch(exc):
+                raise
+
+            logger.warning(
+                "Collection %s has incompatible embedding dimensionality, recreating it",
+                collection_name,
             )
+            self.delete_session(session_id)
+            collection = self._get_or_create_collection(collection_name)
+
+            for i in range(0, len(ids), batch_size):
+                end = i + batch_size
+                collection.add(
+                    ids=ids[i:end],
+                    embeddings=embeddings[i:end],
+                    documents=texts[i:end],
+                    metadatas=metadatas[i:end],
+                )
 
     async def query(
         self,
@@ -79,24 +110,96 @@ class VectorStore:
         if not results["ids"] or not results["ids"][0]:
             return []
 
-        chunks = []
+        candidates = []
         for i, doc_id in enumerate(results["ids"][0]):
             distance = results["distances"][0][i] if results["distances"] else 1.0
             score = 1.0 - distance
-
-            if score < settings.MIN_RELEVANCE_SCORE:
-                continue
-
-            chunks.append(
+            text = results["documents"][0][i]
+            metadata = results["metadatas"][0][i]
+            candidates.append(
                 {
                     "id": doc_id,
-                    "text": results["documents"][0][i],
-                    "metadata": results["metadatas"][0][i],
+                    "text": text,
+                    "metadata": metadata,
                     "score": score,
+                    "keyword_score": self._keyword_score(query_text, text),
                 }
             )
 
-        return chunks
+        candidates.sort(
+            key=lambda item: (item["keyword_score"], item["score"]),
+            reverse=True,
+        )
+
+        if not self.embedding_service.uses_remote_embeddings:
+            return [self._to_public_chunk(candidate) for candidate in candidates[:n_results]]
+
+        chunks = [
+            self._to_public_chunk(candidate)
+            for candidate in candidates
+            if candidate["score"] >= settings.MIN_RELEVANCE_SCORE
+        ]
+
+        if chunks:
+            return chunks
+
+        fallback_candidates = self._fallback_candidates(candidates, n_results)
+        if fallback_candidates:
+            logger.info(
+                "No chunks reached relevance threshold %.2f for query %r; using %d fallback chunk(s)",
+                settings.MIN_RELEVANCE_SCORE,
+                query_text,
+                len(fallback_candidates),
+            )
+            return [self._to_public_chunk(candidate) for candidate in fallback_candidates]
+
+        return []
+
+    @staticmethod
+    def _to_public_chunk(candidate: dict) -> dict:
+        return {
+            "id": candidate["id"],
+            "text": candidate["text"],
+            "metadata": candidate["metadata"],
+            "score": candidate["score"],
+        }
+
+    def _get_or_create_collection(self, collection_name: str):
+        return self.client.get_or_create_collection(
+            name=collection_name,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    @staticmethod
+    def _keyword_score(query_text: str, text: str) -> int:
+        query_tokens = {token for token in _TOKEN_RE.findall(query_text.lower()) if len(token) > 2}
+        if not query_tokens:
+            return 0
+        text_lower = text.lower()
+        return sum(1 for token in query_tokens if token in text_lower)
+
+    @staticmethod
+    def _fallback_candidates(candidates: list[dict], n_results: int) -> list[dict]:
+        if not candidates:
+            return []
+
+        best_score = candidates[0]["score"]
+        adaptive_threshold = max(best_score - 0.12, 0.18)
+        fallback = [
+            candidate
+            for candidate in candidates
+            if candidate["score"] >= adaptive_threshold or candidate["keyword_score"] > 0
+        ]
+
+        if not fallback and best_score > 0.12:
+            fallback = candidates[:1]
+
+        return fallback[:n_results]
+
+    @staticmethod
+    def _is_dimension_mismatch(exc: Exception) -> bool:
+        message = str(exc).lower()
+        return "dimension" in message and "match" in message
 
     def delete_document(self, session_id: str, doc_id: str) -> None:
         collection_name = self._collection_name(session_id)

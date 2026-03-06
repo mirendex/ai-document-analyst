@@ -109,6 +109,41 @@ class TestVectorStoreAddAndQuery:
             assert "page_number" in meta
             assert "chunk_index" in meta
 
+    async def test_query_uses_fallback_when_threshold_filters_everything(self, monkeypatch):
+        import src.config as cfg_module
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", 0.95)
+
+        store, svc = make_vector_store()
+        svc.uses_remote_embeddings = True
+        chunks = make_chunks(3)
+        await store.add_chunks("sess", "doc-1", chunks)
+
+        svc.embed_query = AsyncMock(return_value=[0.1] * 8)
+        store.embedding_service.embed_query = svc.embed_query
+
+        results = await store.query("sess", "chunk content", n_results=2)
+
+        assert len(results) >= 1
+        assert results[0]["metadata"]["doc_id"] == "doc-1"
+
+    async def test_add_recreates_collection_when_dimensions_change(self):
+        store, svc = make_vector_store(n_dims=256)
+        await store.add_chunks("sess", "doc-old", make_chunks(1))
+
+        svc.embed_texts = AsyncMock(
+            side_effect=lambda texts: [[0.1] * 1536 for _ in texts]
+        )
+        store.embedding_service = svc
+
+        await store.add_chunks("sess", "doc-new", make_chunks(2, doc_id="doc-new"))
+
+        col = store.client.get_collection(store._collection_name("sess"))
+        new_docs = col.get(where={"doc_id": "doc-new"})
+        old_docs = col.get(where={"doc_id": "doc-old"})
+
+        assert len(new_docs["ids"]) == 2
+        assert old_docs["ids"] == []
+
 
 @pytest.mark.asyncio
 class TestVectorStoreDelete:
