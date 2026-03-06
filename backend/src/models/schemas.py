@@ -16,6 +16,15 @@ class DocumentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DocumentPreviewPage(BaseModel):
+    page_number: int
+    text: str
+
+
+class DocumentPreviewResponse(BaseModel):
+    pages: list[DocumentPreviewPage]
+
+
 class ChatRequest(BaseModel):
     question: str
     model: str = settings.CHAT_MODEL

@@ -7,7 +7,8 @@ import "react-pdf/dist/Page/AnnotationLayer.css";
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-import { getDocumentFileUrl, getSessionId } from "@/lib/api";
+import { getDocumentFileUrl, getDocumentPreviewContent, getSessionId } from "@/lib/api";
+import { DocumentPreviewPage } from "@/lib/types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
@@ -62,6 +63,9 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [scale, setScale] = useState(1.0);
   const [pageTextItems, setPageTextItems] = useState<Record<number, string[]>>({});
+  const [previewPages, setPreviewPages] = useState<DocumentPreviewPage[]>([]);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [isPreviewLoading, setPreviewLoading] = useState(false);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const doc = documents.find((d) => d.id === previewDocId);
@@ -77,9 +81,11 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   );
   const effectivePage =
     activeSource && activeSource.docId === previewDocId ? activeSource.page : currentPage;
+  const isPdf = doc?.filename.toLowerCase().endsWith(".pdf") ?? false;
+  const shouldHighlightActiveSource = activeSource?.docId === previewDocId;
   const highlightPatterns = useMemo(
-    () => buildHighlightPatterns(activeSource?.text ?? ""),
-    [activeSource?.text],
+    () => buildHighlightPatterns(shouldHighlightActiveSource ? activeSource?.text ?? "" : ""),
+    [activeSource?.text, shouldHighlightActiveSource],
   );
   const highlightedItemIndexes = useMemo(() => {
     if (!activeSource || activeSource.docId !== previewDocId) {
@@ -124,6 +130,43 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   }, [activeSource, previewDocId, scrollToPage]);
 
   useEffect(() => {
+    if (!previewDocId || !doc || isPdf) {
+      setPreviewPages([]);
+      setPreviewError(null);
+      setPreviewLoading(false);
+      return;
+    }
+
+    let active = true;
+    setPreviewLoading(true);
+    setPreviewError(null);
+
+    void getDocumentPreviewContent(previewDocId)
+      .then((response) => {
+        if (!active) return;
+        setPreviewPages(response.pages);
+        setNumPages(response.pages.length || 1);
+        setCurrentPage(1);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setPreviewPages([]);
+        setPreviewError(error instanceof Error ? error.message : "Failed to load preview");
+      })
+      .finally(() => {
+        if (active) setPreviewLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [doc, isPdf, previewDocId]);
+
+  useEffect(() => {
+    setPageTextItems({});
+  }, [previewDocId]);
+
+  useEffect(() => {
     if (!activeSource || activeSource.docId !== previewDocId) return;
     if (!highlightedItemIndexes.size) return;
 
@@ -135,6 +178,18 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
     return () => window.cancelAnimationFrame(frame);
   }, [activeSource, highlightedItemIndexes, previewDocId]);
+
+  useEffect(() => {
+    if (isPdf || !shouldHighlightActiveSource || !highlightPatterns.length) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      const pageNode = pageRefs.current[effectivePage];
+      const firstMatch = pageNode?.querySelector("[data-source-highlight='true']") as HTMLElement | null;
+      firstMatch?.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [effectivePage, highlightPatterns, isPdf, shouldHighlightActiveSource, previewPages]);
 
   const customTextRenderer = useCallback(
     (pageNumber: number, { str, itemIndex }: { str: string; itemIndex: number }) => {
@@ -172,6 +227,23 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     scrollToPage(clampedPage);
   };
 
+  const renderTextPreview = (page: DocumentPreviewPage) => {
+    let rendered = escapeHtml(page.text);
+
+    if (!shouldHighlightActiveSource) {
+      return rendered.replace(/\n/g, "<br />");
+    }
+
+    for (const pattern of highlightPatterns) {
+      rendered = rendered.replace(
+        pattern,
+        (match) => `<mark data-source-highlight="true" style="background:rgba(250,204,21,0.45);border-radius:2px;padding:0 1px">${match}</mark>`,
+      );
+    }
+
+    return rendered.replace(/\n/g, "<br />");
+  };
+
   if (!previewDocId || !doc) {
     return (
       <aside className={cn("flex h-full min-h-0 w-full flex-col items-center justify-center bg-zinc-50 md:border-l md:border-zinc-200", className)}>
@@ -205,7 +277,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:pb-2">
-        {doc.filename.toLowerCase().endsWith(".pdf") ? (
+        {isPdf ? (
           <Document
             file={fileRequest}
             onLoadSuccess={({ numPages: totalPages }) => {
@@ -248,10 +320,37 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
               );
             })}
           </Document>
+        ) : isPreviewLoading ? (
+          <p className="p-4 text-xs text-zinc-400">Loading preview...</p>
+        ) : previewError ? (
+          <p className="p-4 text-xs text-red-400">{previewError}</p>
+        ) : previewPages.length > 0 ? (
+          <div className="flex flex-col gap-4">
+            {previewPages.map((page) => (
+              <div
+                key={page.page_number}
+                ref={(node) => {
+                  pageRefs.current[page.page_number] = node;
+                }}
+                className={cn(
+                  "rounded-lg border border-zinc-200 bg-white p-4 shadow-sm",
+                  effectivePage === page.page_number && "border-yellow-300 bg-yellow-50/40",
+                )}
+              >
+                <div className="mb-3 text-xs font-medium text-zinc-500">
+                  {doc.filename.toLowerCase().endsWith(".txt") ? "Text content" : `Section ${page.page_number}`}
+                </div>
+                <div
+                  className="text-sm leading-6 text-zinc-800"
+                  dangerouslySetInnerHTML={{ __html: renderTextPreview(page) }}
+                />
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="rounded-lg bg-white p-4 shadow">
             <p className="text-xs text-zinc-500">
-              Preview is only available for PDF files. {doc.filename} was processed and indexed successfully.
+              Preview content is not available for this file.
             </p>
           </div>
         )}

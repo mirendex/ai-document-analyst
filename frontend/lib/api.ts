@@ -1,4 +1,4 @@
-import { Document, Source } from "./types";
+import { Document, DocumentPreviewResponse, Source } from "./types";
 
 import { BACKEND_URL } from "./config";
 
@@ -66,6 +66,14 @@ export function getDocumentFileRequest(id: string) {
     url: getDocumentFileUrl(id),
     httpHeaders: headers(),
   };
+}
+
+export async function getDocumentPreviewContent(id: string): Promise<DocumentPreviewResponse> {
+  const res = await fetch(`${BACKEND_URL}/documents/${id}/content`, {
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to load document preview");
+  return res.json();
 }
 
 export function streamChat(

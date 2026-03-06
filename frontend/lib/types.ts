@@ -13,6 +13,15 @@ export interface Source {
   text: string;
 }
 
+export interface DocumentPreviewPage {
+  page_number: number;
+  text: string;
+}
+
+export interface DocumentPreviewResponse {
+  pages: DocumentPreviewPage[];
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";

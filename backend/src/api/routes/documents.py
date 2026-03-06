@@ -14,7 +14,7 @@ from src.api.dependencies import (
 from src.config import settings
 from src.database.repository import DocumentRepository
 from src.models.db_models import Document
-from src.models.schemas import DocumentResponse
+from src.models.schemas import DocumentPreviewPage, DocumentPreviewResponse, DocumentResponse
 from src.services.document_processor import DocumentProcessor
 from src.services.vector_store import VectorStore
 
@@ -97,6 +97,26 @@ async def get_document_file(
     if not doc or doc.session_id != session_id:
         raise HTTPException(status_code=404, detail="Document not found")
     return FileResponse(doc.file_path, filename=doc.filename)
+
+
+@router.get("/documents/{doc_id}/content", response_model=DocumentPreviewResponse)
+async def get_document_content(
+    doc_id: str,
+    session_id: str = Depends(get_session_id),
+    repo: DocumentRepository = Depends(get_repository),
+    processor: DocumentProcessor = Depends(get_document_processor),
+):
+    doc = await repo.get_by_id(doc_id)
+    if not doc or doc.session_id != session_id:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    pages = processor.parse(doc.file_path, doc.filename)
+    return DocumentPreviewResponse(
+        pages=[
+            DocumentPreviewPage(page_number=page.page_number, text=page.text)
+            for page in pages
+        ]
+    )
 
 
 @router.delete("/documents/{doc_id}")
