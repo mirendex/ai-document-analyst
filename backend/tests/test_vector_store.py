@@ -63,6 +63,10 @@ class TestVectorStoreAddAndQuery:
         name = store._collection_name("a-b-c-d")
         assert "-" not in name
 
+    async def test_collection_name_does_not_collide_across_similar_ids(self):
+        store, _ = make_vector_store()
+        assert store._collection_name("abcd") != store._collection_name("a-b-c-d")
+
     async def test_query_empty_session_returns_empty(self):
         store, _ = make_vector_store()
         results = await store.query("no-such-session", "some question")
@@ -148,7 +152,7 @@ class TestVectorStoreAddAndQuery:
 @pytest.mark.asyncio
 class TestVectorStoreDelete:
     async def test_delete_document_removes_its_chunks(self):
-        store, svc = make_vector_store()
+        store, _svc = make_vector_store()
         session_id = "delete-document-session"
         await store.add_chunks(session_id, "doc-A", make_chunks(3, doc_id="doc-A"))
         await store.add_chunks(session_id, "doc-B", make_chunks(3, doc_id="doc-B"))
@@ -178,6 +182,23 @@ class TestVectorStoreDelete:
     async def test_delete_nonexistent_session_does_not_raise(self):
         store, _ = make_vector_store()
         store.delete_session("ghost-session")
+
+    async def test_fallback_candidates_uses_highest_score_as_baseline(self):
+        from src.services.vector_store import VectorStore
+
+        candidates = [
+            {"score": 0.15, "keyword_score": 5, "id": "keyword-match-low-score"},
+            {"score": 0.9, "keyword_score": 0, "id": "true-best-score"},
+            {"score": 0.5, "keyword_score": 0, "id": "mediocre-irrelevant"},
+        ]
+        candidates.sort(key=lambda item: (item["keyword_score"], item["score"]), reverse=True)
+
+        fallback = VectorStore._fallback_candidates(candidates, n_results=5)
+        fallback_ids = {c["id"] for c in fallback}
+
+        assert "true-best-score" in fallback_ids
+        assert "keyword-match-low-score" in fallback_ids
+        assert "mediocre-irrelevant" not in fallback_ids
 
     async def test_add_batching_over_100_chunks(self, monkeypatch):
         import src.config as cfg_module

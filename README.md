@@ -2,6 +2,15 @@
 
 Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questions in natural language, and inspect highlighted source passages in a searchable preview pane.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Upload a document](docs/screenshots/02-document-uploaded.png) | ![Ask a question, get a cited answer](docs/screenshots/03-chat-answer.png) |
+| Upload a document and see parsing/chunking status | Ask a question and get a streamed answer with page citations |
+| ![Click a citation to jump to the source](docs/screenshots/04-citation-highlight.png) | |
+| Click a citation to jump to and highlight the exact source passage | |
+
 ## Features
 
 - Upload up to 5 documents (PDF, DOCX, TXT, max 50 MB each)
@@ -82,7 +91,7 @@ All settings via `.env` (see `.env.example`):
 | Variable | Default | Description |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — | Required. Single key for chat and embeddings |
-| `CHAT_MODEL` | `google/gemini-2.5-flash` | Default chat model |
+| `CHAT_MODEL` | `google/gemini-3-flash-preview` | Default chat model |
 | `EMBEDDING_MODEL` | `qwen/qwen3-embedding-8b` | Embedding model |
 | `CHROMA_HOST` | empty | Optional remote ChromaDB host |
 | `CHROMA_PORT` | `8000` | Remote ChromaDB port |
@@ -103,7 +112,7 @@ All settings via `.env` (see `.env.example`):
 | DELETE | `/session` | Clear all session data |
 | GET | `/health` | Health check |
 
-All endpoints require the `X-Session-ID` header.
+All endpoints require the `X-Session-ID` header (3-100 alphanumeric/dash/underscore characters; the frontend generates a UUID per browser session).
 
 ## RAG Pipeline
 
@@ -114,9 +123,36 @@ All endpoints require the `X-Session-ID` header.
 5. **Query** — cosine similarity search → top-5 chunks → GPT prompt → SSE stream
 6. **Preview** — render PDF pages or structured DOCX/TXT content with search and citation highlighting
 
+## Testing
+
+```bash
+# Backend (pytest + ruff)
+cd backend
+pytest tests/ -v
+ruff check main.py src tests
+
+# Frontend (Vitest + Testing Library, ESLint, production build)
+cd frontend
+npm run test
+npm run lint
+npm run build
+```
+
+## Known limitations
+
+This project is scoped as a session-based demo, not a multi-tenant production service:
+
+- **No user authentication.** A session is just a random ID generated in the browser and sent as `X-Session-ID`; anyone who obtains a valid-looking ID could address that session's documents. There's no login, no per-user accounts.
+- **Per-session upload limit isn't atomic.** Two concurrent upload requests for the same session could both pass the `MAX_FILES_PER_SESSION` check before either is committed, allowing a session to briefly exceed the limit.
+- **Local dev storage.** SQLite and local ChromaDB are fine for a demo; a real deployment would want a managed database and vector store.
+
 ## Deployment notes
 
 - `docker-compose.yml` starts `backend`, `frontend`, `nginx`, and a dedicated `chromadb` service.
 - The frontend build is standalone and ready for container deployment.
-- CI runs backend linting and tests plus frontend linting and production build.
+- CI runs backend linting and tests plus frontend linting, tests, and production build.
 - Desktop users can resize the preview pane; mobile users switch panes with the bottom navigation.
+
+## License
+
+[MIT](LICENSE)

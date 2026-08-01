@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 import fitz
@@ -8,7 +8,6 @@ from docx import Document as DocxDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from src.config import settings
-
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,7 @@ class PreviewPage:
 
 
 class DocumentProcessor:
-    SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".docx"}
+    SUPPORTED_EXTENSIONS = frozenset({".pdf", ".txt", ".docx"})
 
     def __init__(self):
         self.splitter = RecursiveCharacterTextSplitter(

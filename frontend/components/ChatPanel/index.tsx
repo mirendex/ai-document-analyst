@@ -7,6 +7,7 @@ import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { Source } from "@/lib/types";
+import { Markdown } from "./Markdown";
 
 interface ChatPanelProps {
   className?: string;
@@ -143,7 +144,15 @@ export function ChatPanel({ className }: ChatPanelProps) {
                     ? "bg-zinc-900 text-white"
                     : "bg-zinc-100 text-zinc-800",
                 )}>
-                  {msg.content || (msg.isStreaming && <span className="animate-pulse">●●●</span>)}
+                  {msg.content ? (
+                    msg.role === "assistant" ? (
+                      <Markdown content={msg.content} />
+                    ) : (
+                      <span className="whitespace-pre-wrap">{msg.content}</span>
+                    )
+                  ) : (
+                    msg.isStreaming && <span className="animate-pulse">●●●</span>
+                  )}
                 </div>
 
                 {msg.sources && msg.sources.length > 0 && (
@@ -158,16 +167,29 @@ export function ChatPanel({ className }: ChatPanelProps) {
 
                     {expandedSources.has(msg.id) && (
                       <div className="mt-1 flex flex-col gap-1">
-                        {msg.sources.map((src, i) => (
-                          <button
-                            key={i}
-                            onClick={() => handleSourceClick(src)}
-                            className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-left text-xs hover:border-zinc-400 hover:bg-zinc-50 transition-colors"
-                          >
-                            <div className="font-medium text-zinc-700">{src.file} — p.{src.page}</div>
-                            <div className="mt-0.5 line-clamp-2 text-zinc-500">{src.text}</div>
-                          </button>
-                        ))}
+                        {msg.sources.map((src, i) => {
+                          const docAvailable = documents.some((d) => d.filename === src.file);
+                          return (
+                            <button
+                              key={i}
+                              onClick={() => handleSourceClick(src)}
+                              disabled={!docAvailable}
+                              title={docAvailable ? undefined : "This document was removed from the session"}
+                              className={cn(
+                                "rounded-lg border border-zinc-200 bg-white px-3 py-2 text-left text-xs transition-colors",
+                                docAvailable
+                                  ? "hover:border-zinc-400 hover:bg-zinc-50"
+                                  : "cursor-not-allowed opacity-50",
+                              )}
+                            >
+                              <div className="font-medium text-zinc-700">
+                                {src.file} — p.{src.page}
+                                {!docAvailable && " (removed)"}
+                              </div>
+                              <div className="mt-0.5 line-clamp-2 text-zinc-500">{src.text}</div>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

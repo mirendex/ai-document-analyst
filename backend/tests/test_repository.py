@@ -6,16 +6,16 @@ from src.models.db_models import Document
 
 
 def make_doc(**kwargs) -> Document:
-    defaults = dict(
-        id="doc-1",
-        session_id="session-abc",
-        filename="report.pdf",
-        file_size=1024,
-        page_count=5,
-        chunk_count=10,
-        file_path="/tmp/report.pdf",
-        created_at=datetime.now(timezone.utc),
-    )
+    defaults = {
+        "id": "doc-1",
+        "session_id": "session-abc",
+        "filename": "report.pdf",
+        "file_size": 1024,
+        "page_count": 5,
+        "chunk_count": 10,
+        "file_path": "/tmp/report.pdf",
+        "created_at": datetime.now(timezone.utc),
+    }
     defaults.update(kwargs)
     return Document(**defaults)
 

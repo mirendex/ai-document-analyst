@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import re
@@ -41,8 +42,8 @@ class VectorStore:
         self.embedding_service = embedding_service
 
     def _collection_name(self, session_id: str) -> str:
-        clean = session_id.replace("-", "")[:50]
-        return f"session_{clean}"
+        digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:32]
+        return f"session_{digest}"
 
     async def add_chunks(
         self, session_id: str, doc_id: str, chunks: list[TextChunk]
@@ -194,7 +195,7 @@ class VectorStore:
         if not candidates:
             return []
 
-        best_score = candidates[0]["score"]
+        best_score = max(candidate["score"] for candidate in candidates)
         adaptive_threshold = max(best_score - 0.12, 0.18)
         fallback = [
             candidate
@@ -218,11 +219,18 @@ class VectorStore:
             collection = self.client.get_collection(name=collection_name)
             collection.delete(where={"doc_id": doc_id})
         except Exception:
-            pass
+            logger.warning(
+                "Failed to delete vectors for doc_id=%s in collection=%s",
+                doc_id,
+                collection_name,
+                exc_info=True,
+            )
 
     def delete_session(self, session_id: str) -> None:
         collection_name = self._collection_name(session_id)
         try:
             self.client.delete_collection(name=collection_name)
         except Exception:
-            pass
+            logger.warning(
+                "Failed to delete collection=%s", collection_name, exc_info=True
+            )

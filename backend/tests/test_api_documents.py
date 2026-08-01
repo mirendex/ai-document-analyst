@@ -46,6 +46,26 @@ class TestUpload:
         )
         assert resp.status_code == 400
 
+    async def test_upload_invalid_session_id_returns_400(self, client):
+        content = b"hello"
+        resp = await client.post(
+            "/upload",
+            files=[("files", ("test.txt", io.BytesIO(content), "text/plain"))],
+            headers={"X-Session-ID": "../../etc/passwd"},
+        )
+        assert resp.status_code == 400
+
+    async def test_upload_sanitizes_path_traversal_filename(self, client):
+        content = ("Traversal test content. " * 20).encode()
+        resp = await client.post(
+            "/upload",
+            files=[("files", ("../../evil.txt", io.BytesIO(content), "text/plain"))],
+            headers=HEADERS,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data[0]["filename"] == "evil.txt"
+
     async def test_upload_multiple_files(self, client):
         content = ("Content for document. " * 30).encode()
         resp = await client.post(

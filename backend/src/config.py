@@ -2,14 +2,13 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings
 
-
 ROOT_DIR = Path(__file__).resolve().parents[2]
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
-    CHAT_MODEL: str = "google/gemini-2.5-flash"
+    CHAT_MODEL: str = "google/gemini-3-flash-preview"
     EMBEDDING_MODEL: str = "qwen/qwen3-embedding-8b"
     LOCAL_EMBEDDING_DIM: int = 256
     CHROMA_HOST: str = ""
@@ -26,6 +25,11 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 100
     BACKEND_URL: str = "http://localhost:8000"
     CORS_ORIGINS: str = "http://localhost:3000"
+    AVAILABLE_MODELS: tuple[str, ...] = (
+        "google/gemini-3-flash-preview",
+        "anthropic/claude-sonnet-4-5",
+        "openai/gpt-4.1-mini",
+    )
 
     model_config = {
         "env_file": (ROOT_DIR / ".env", BACKEND_DIR / ".env"),

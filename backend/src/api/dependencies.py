@@ -1,3 +1,5 @@
+import re
+
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,10 +13,17 @@ from src.services.vector_store import VectorStore
 _embedding_service: EmbeddingService | None = None
 _vector_store: VectorStore | None = None
 
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,100}$")
+
 
 def get_session_id(x_session_id: str | None = Header(default=None)) -> str:
     if not x_session_id:
         raise HTTPException(status_code=400, detail="X-Session-ID header required")
+    if not _SESSION_ID_RE.match(x_session_id):
+        raise HTTPException(
+            status_code=400,
+            detail="X-Session-ID must be 3-100 alphanumeric characters, dashes, or underscores",
+        )
     return x_session_id
 
 

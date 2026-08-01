@@ -2,6 +2,7 @@ import os
 import shutil
 import uuid
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
@@ -14,7 +15,12 @@ from src.api.dependencies import (
 from src.config import settings
 from src.database.repository import DocumentRepository
 from src.models.db_models import Document
-from src.models.schemas import DocumentPreviewBlock, DocumentPreviewPage, DocumentPreviewResponse, DocumentResponse
+from src.models.schemas import (
+    DocumentPreviewBlock,
+    DocumentPreviewPage,
+    DocumentPreviewResponse,
+    DocumentResponse,
+)
 from src.services.document_processor import DocumentProcessor
 from src.services.vector_store import VectorStore
 
@@ -40,29 +46,36 @@ async def upload_files(
     os.makedirs(upload_dir, exist_ok=True)
     results: list[Document] = []
 
+    max_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+
     for file in files:
-        error = processor.validate_file(file.filename or "", file.size or 0)
+        safe_filename = os.path.basename((file.filename or "").replace("\\", "/"))
+        error = processor.validate_file(safe_filename, file.size or 0)
         if error:
             raise HTTPException(status_code=400, detail=error)
 
         doc_id = str(uuid.uuid4())
-        file_path = os.path.join(upload_dir, f"{doc_id}_{file.filename}")
+        file_path = os.path.join(upload_dir, f"{doc_id}_{safe_filename}")
 
-        content = await file.read()
-        with open(file_path, "wb") as f:
-            f.write(content)
+        content = await file.read(max_bytes + 1)
+        if len(content) > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File too large. Maximum: {settings.MAX_FILE_SIZE_MB}MB",
+            )
+        await anyio.Path(file_path).write_bytes(content)
 
         try:
-            pages = processor.parse(file_path, file.filename or "unknown")
-            page_count = processor.count_pages(file_path, file.filename or "unknown")
+            pages = processor.parse(file_path, safe_filename)
+            page_count = processor.count_pages(file_path, safe_filename)
             chunks = processor.chunk(pages)
             await vector_store.add_chunks(session_id, doc_id, chunks)
 
             doc = Document(
                 id=doc_id,
                 session_id=session_id,
-                filename=file.filename or "unknown",
-                file_size=file.size or 0,
+                filename=safe_filename,
+                file_size=len(content),
                 page_count=page_count,
                 chunk_count=len(chunks),
                 file_path=file_path,
@@ -72,10 +85,11 @@ async def upload_files(
         except Exception as e:
             if os.path.exists(file_path):
                 os.remove(file_path)
+            vector_store.delete_document(session_id, doc_id)
             raise HTTPException(
                 status_code=422,
-                detail=f"Failed to process {file.filename}: {str(e)}",
-            )
+                detail=f"Failed to process {safe_filename}: {e!s}",
+            ) from e
 
     return results
 
