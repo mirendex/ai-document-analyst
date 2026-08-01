@@ -6,10 +6,10 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 
 | | |
 |---|---|
-| ![Upload a document](docs/screenshots/02-document-uploaded.png) | ![Ask a question, get a cited answer](docs/screenshots/03-chat-answer.png) |
-| Upload a document and see parsing/chunking status | Ask a question and get a streamed answer with page citations |
-| ![Click a citation to jump to the source](docs/screenshots/04-citation-highlight.png) | |
-| Click a citation to jump to and highlight the exact source passage | |
+| ![Empty state, ready to upload](docs/screenshots/01-empty-state.png) | ![Upload a document](docs/screenshots/02-document-uploaded.png) |
+| Empty state, ready to upload | Upload a document and see parsing/chunking status |
+| ![Ask a question, get a cited answer](docs/screenshots/03-chat-answer.png) | ![Click a citation to jump to the source](docs/screenshots/04-citation-highlight.png) |
+| Ask a question and get a streamed answer with page citations | Click a citation to jump to and highlight the exact source passage |
 
 ## Features
 
