@@ -5,6 +5,7 @@ import { uploadFiles, deleteDocument, listDocuments, clearSession } from "@/lib/
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
+import { MAX_FILES_PER_SESSION } from "@/lib/config";
 
 const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
 
@@ -131,7 +132,7 @@ export function FilePanel({ className }: FilePanelProps) {
     <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col bg-white md:w-64 md:border-r md:border-zinc-200", className)}>
       <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
         <span className="text-sm font-semibold text-zinc-800">Documents</span>
-        <span className="text-xs text-zinc-500">{documents.length}/5</span>
+        <span className="text-xs text-zinc-500">{documents.length}/{MAX_FILES_PER_SESSION}</span>
       </div>
 
       <div className="flex flex-col gap-3 p-3">

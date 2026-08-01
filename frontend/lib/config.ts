@@ -11,6 +11,8 @@ export const AVAILABLE_MODELS: ModelOption[] = [
 
 export const MODEL_STORAGE_KEY = "chat_model";
 
+export const MAX_FILES_PER_SESSION = 15;
+
 export function isSupportedModel(model: string | null | undefined): model is string {
   return Boolean(model && AVAILABLE_MODELS.some((option) => option.id === model));
 }

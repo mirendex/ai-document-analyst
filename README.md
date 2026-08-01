@@ -13,7 +13,7 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 
 ## Features
 
-- Upload up to 5 documents (PDF, DOCX, TXT, max 50 MB each)
+- Upload up to 15 documents (PDF, DOCX, TXT, max 50 MB each)
 - Restore uploaded documents for the current browser session
 - Three-step processing status for parsing, chunking, and embeddings
 - Streaming AI answers powered by OpenRouter
@@ -96,7 +96,7 @@ All settings via `.env` (see `.env.example`):
 | `CHROMA_HOST` | empty | Optional remote ChromaDB host |
 | `CHROMA_PORT` | `8000` | Remote ChromaDB port |
 | `MAX_FILE_SIZE_MB` | `50` | Max upload size per file |
-| `MAX_FILES_PER_SESSION` | `5` | Max documents per session |
+| `MAX_FILES_PER_SESSION` | `15` | Max documents per session |
 | `MIN_RELEVANCE_SCORE` | `0.7` | Cosine similarity threshold |
 
 ## API

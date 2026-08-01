@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     SQLITE_PATH: str = "./data/db.sqlite"
     UPLOAD_DIR: str = "./data/uploads"
     MAX_FILE_SIZE_MB: int = 50
-    MAX_FILES_PER_SESSION: int = 5
+    MAX_FILES_PER_SESSION: int = 15
     MAX_CHUNKS_FOR_CONTEXT: int = 5
     MIN_RELEVANCE_SCORE: float = 0.7
     CHUNK_SIZE: int = 1000
