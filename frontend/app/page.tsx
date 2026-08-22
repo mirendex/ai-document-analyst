@@ -6,7 +6,6 @@ import { FilePanel } from "@/components/FilePanel";
 import { ChatPanel } from "@/components/ChatPanel";
 import { useStore } from "@/store/useStore";
 import { cn } from "@/lib/cn";
-import { AVAILABLE_MODELS } from "@/lib/config";
 
 const PreviewPanel = dynamic(
   () => import("@/components/PreviewPanel").then((m) => m.PreviewPanel),
@@ -14,7 +13,7 @@ const PreviewPanel = dynamic(
 );
 
 export default function Home() {
-  const { mobileTab, setMobileTab, model, setModel, documents } = useStore();
+  const { mobileTab, setMobileTab, documents } = useStore();
   const [previewWidth, setPreviewWidth] = useState(420);
   const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -64,18 +63,6 @@ export default function Home() {
               {documents.length === 0 ? "Upload files to start" : `${documents.length} document${documents.length === 1 ? "" : "s"} loaded`}
             </p>
           </div>
-
-          <select
-            className="max-w-40 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-700 outline-none"
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-          >
-            {AVAILABLE_MODELS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
         </div>
       </header>
 

@@ -5,9 +5,15 @@ import { uploadFiles, deleteDocument, listDocuments, clearSession } from "@/lib/
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-import { MAX_FILES_PER_SESSION } from "@/lib/config";
+import { MAX_FILES_PER_SESSION, MAX_FILE_SIZE_MB } from "@/lib/config";
 
 const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
+
+const SAMPLE_FILE = {
+  path: "/samples/sample.pdf",
+  name: "sample.pdf",
+  type: "application/pdf",
+};
 
 interface FilePanelProps {
   className?: string;
@@ -76,7 +82,7 @@ export function FilePanel({ className }: FilePanelProps) {
   }, [isUploading]);
 
   const handleFiles = useCallback(
-    async (files: FileList | null) => {
+    async (files: FileList | File[] | null) => {
       if (!files || !files.length) return;
       setError(null);
       setUploading(true);
@@ -95,6 +101,19 @@ export function FilePanel({ className }: FilePanelProps) {
     },
     [addDocument, setMobileTab, setPreviewDocId, setUploading],
   );
+
+  const loadSample = useCallback(async () => {
+    setError(null);
+    try {
+      const response = await fetch(SAMPLE_FILE.path);
+      if (!response.ok) throw new Error("Sample document is unavailable");
+      const blob = await response.blob();
+      const file = new File([blob], SAMPLE_FILE.name, { type: SAMPLE_FILE.type });
+      await handleFiles([file]);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not load the sample");
+    }
+  }, [handleFiles]);
 
   const onDrop = useCallback(
     (e: React.DragEvent) => {
@@ -156,8 +175,18 @@ export function FilePanel({ className }: FilePanelProps) {
           <p className="text-center text-xs text-zinc-500">
             {isUploading ? "Uploading..." : "Drop files here or click to browse"}
           </p>
-          <p className="text-[10px] text-zinc-400">PDF, DOCX, TXT · max 50 MB</p>
+          <p className="text-[10px] text-zinc-400">PDF, DOCX, TXT · max {MAX_FILE_SIZE_MB} MB</p>
         </div>
+
+        {documents.length === 0 && !isUploading && (
+          <button
+            type="button"
+            onClick={loadSample}
+            className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-400 hover:bg-zinc-50"
+          >
+            No file handy? Try a sample document
+          </button>
+        )}
 
         <input
           ref={inputRef}

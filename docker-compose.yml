@@ -19,7 +19,7 @@ services:
       CHROMA_PORT: 8000
       SQLITE_PATH: /data/db.sqlite
       UPLOAD_DIR: /data/uploads
-      CORS_ORIGINS: http://localhost
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost}
     volumes:
       - app_data:/data
     restart: unless-stopped
@@ -35,6 +35,10 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_CHAT_MODEL: ${CHAT_MODEL:-google/gemini-3-flash-preview}
+        NEXT_PUBLIC_MAX_FILES_PER_SESSION: ${MAX_FILES_PER_SESSION:-2}
+        NEXT_PUBLIC_MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-5}
     environment:
       NEXT_PUBLIC_BACKEND_URL: /api
     restart: unless-stopped

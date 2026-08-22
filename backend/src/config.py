@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -25,17 +26,21 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 100
     BACKEND_URL: str = "http://localhost:8000"
     CORS_ORIGINS: str = "http://localhost:3000"
-    AVAILABLE_MODELS: tuple[str, ...] = (
-        "google/gemini-3-flash-preview",
-        "anthropic/claude-sonnet-4-5",
-        "openai/gpt-4.1-mini",
-    )
+    # Left empty on purpose: it defaults to exactly the configured CHAT_MODEL.
+    # Set it explicitly (comma-separated) only if you want to allow several.
+    AVAILABLE_MODELS: tuple[str, ...] = ()
 
     model_config = {
         "env_file": (ROOT_DIR / ".env", BACKEND_DIR / ".env"),
         "env_file_encoding": "utf-8",
         "extra": "ignore",
     }
+
+    @model_validator(mode="after")
+    def _default_available_models(self) -> "Settings":
+        if not self.AVAILABLE_MODELS:
+            self.AVAILABLE_MODELS = (self.CHAT_MODEL,)
+        return self
 
 
 settings = Settings()

@@ -13,7 +13,9 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 
 ## Features
 
-- Upload up to 15 documents (PDF, DOCX, TXT, max 50 MB each)
+- Upload documents (PDF, DOCX, TXT); limits are configurable via `MAX_FILES_PER_SESSION` and `MAX_FILE_SIZE_MB`
+- Load a bundled sample document in one click when you have no file to hand
+  (generate it once with `python3 scripts/make_sample.py`)
 - Restore uploaded documents for the current browser session
 - Three-step processing status for parsing, chunking, and embeddings
 - Streaming AI answers powered by OpenRouter
@@ -22,7 +24,7 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 - Preview PDF, DOCX, and TXT files in the right-side pane
 - Search inside the preview pane and jump through matches
 - Resize the desktop preview pane by dragging its left edge
-- Switch between Gemini 3 Flash, Claude Sonnet 4.5, and GPT-4.1 Mini in the header
+- Chat model is set server-side via `CHAT_MODEL`; add entries to `AVAILABLE_MODELS` to allow more
 - Responsive layout with mobile tabs for Files, Chat, and Document
 - Session-isolated with one-click session reset
 

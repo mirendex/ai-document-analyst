@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useStore } from "./useStore";
+import { DEFAULT_MODEL, MODEL_STORAGE_KEY } from "@/lib/config";
 import { Document, Message } from "@/lib/types";
 
 const doc = (id: string): Document => ({
@@ -56,13 +57,13 @@ describe("useStore", () => {
     expect(useStore.getState().messages).toEqual([]);
   });
 
-  it("persists the selected model to localStorage and normalizes invalid values", () => {
-    useStore.getState().setModel("openai/gpt-4.1-mini");
-    expect(useStore.getState().model).toBe("openai/gpt-4.1-mini");
-    expect(localStorage.getItem("chat_model")).toBe("openai/gpt-4.1-mini");
+  it("persists the configured model to localStorage and normalizes invalid values", () => {
+    useStore.getState().setModel(DEFAULT_MODEL);
+    expect(useStore.getState().model).toBe(DEFAULT_MODEL);
+    expect(localStorage.getItem(MODEL_STORAGE_KEY)).toBe(DEFAULT_MODEL);
 
     useStore.getState().setModel("not-a-real-model");
-    expect(useStore.getState().model).not.toBe("not-a-real-model");
+    expect(useStore.getState().model).toBe(DEFAULT_MODEL);
   });
 
   it("clearAll resets documents, messages, preview and active source", () => {
