@@ -197,6 +197,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
   const [pageAspect, setPageAspect] = useState<number | null>(null);
   const [renderRange, setRenderRange] = useState({ start: 1, end: 4 });
+  const visiblePagesRef = useRef<Set<number>>(new Set());
 
   const placeholderHeight =
     pageWidth && pageAspect ? Math.round(pageWidth * pageAspect) : 900;
@@ -206,18 +207,27 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     const container = previewContentRef.current;
     if (!container || !numPages) return;
 
+    const intersecting = visiblePagesRef.current;
+
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .map((entry) => Number((entry.target as HTMLElement).dataset.pageNumber))
-          .filter((value) => Number.isFinite(value) && value > 0);
+        for (const entry of entries) {
+          const pageNumber = Number((entry.target as HTMLElement).dataset.pageNumber);
+          if (!Number.isFinite(pageNumber) || pageNumber < 1) continue;
 
-        if (!visible.length) return;
+          if (entry.isIntersecting) {
+            intersecting.add(pageNumber);
+          } else {
+            intersecting.delete(pageNumber);
+          }
+        }
 
+        if (!intersecting.size) return;
+
+        const pages = Array.from(intersecting);
         setRenderRange((previous) => {
-          const start = Math.max(1, Math.min(...visible) - 2);
-          const end = Math.min(numPages, Math.max(...visible) + 2);
+          const start = Math.max(1, Math.min(...pages) - 2);
+          const end = Math.min(numPages, Math.max(...pages) + 2);
           return previous.start === start && previous.end === end
             ? previous
             : { start, end };
@@ -228,7 +238,10 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
     Object.values(pageRefs.current).forEach((node) => node && observer.observe(node));
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      intersecting.clear();
+    };
   }, [numPages, previewDocId]);
 
   const doc = documents.find((d) => d.id === previewDocId);
@@ -527,7 +540,8 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
             {Array.from({ length: numPages }, (_, index) => {
               const pageNumber = index + 1;
               const shouldRender =
-                pageNumber >= renderRange.start && pageNumber <= renderRange.end;
+                (pageNumber >= renderRange.start && pageNumber <= renderRange.end) ||
+                Math.abs(pageNumber - effectivePage) <= 1;
 
               return (
                 <div
