@@ -191,7 +191,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     setContainerWidth(container.clientWidth);
 
     return () => observer.disconnect();
-  }, []);
+  }, [previewDocId]);
 
   const pageWidth = containerWidth > 0 ? Math.max(240, (containerWidth - 24) * scale) : undefined;
 
@@ -358,13 +358,36 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     if (!activeSource || activeSource.docId !== previewDocId) return;
     if (!highlightedItemIndexes.size) return;
 
-    const frame = window.requestAnimationFrame(() => {
-      const pageNode = pageRefs.current[activeSource.page];
-      const firstMatch = pageNode?.querySelector("[data-source-highlight='true']") as HTMLElement | null;
-      firstMatch?.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-    });
+    let cancelled = false;
+    let attempts = 0;
+    let timer = 0;
 
-    return () => window.cancelAnimationFrame(frame);
+    const tryScroll = () => {
+      if (cancelled) return;
+
+      const pageNode = pageRefs.current[activeSource.page];
+      const firstMatch = pageNode?.querySelector(
+        "[data-source-highlight='true']",
+      ) as HTMLElement | null;
+
+      if (firstMatch) {
+        firstMatch.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        return;
+      }
+
+      if (attempts < 40) {
+        attempts += 1;
+        timer = window.setTimeout(tryScroll, 50);
+      }
+    };
+
+    const frame = window.requestAnimationFrame(tryScroll);
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
   }, [activeSource, highlightedItemIndexes, previewDocId]);
 
   useEffect(() => {
