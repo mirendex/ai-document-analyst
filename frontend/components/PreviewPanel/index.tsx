@@ -176,6 +176,60 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const [searchMatchCount, setSearchMatchCount] = useState(0);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const previewContentRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  // Pages are sized to the pane rather than rendered at their native size, so
+  // 100% means "fits the width" and the zoom buttons scale from there.
+  useEffect(() => {
+    const container = previewContentRef.current;
+    if (!container) return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      setContainerWidth(entry.contentRect.width);
+    });
+    observer.observe(container);
+    setContainerWidth(container.clientWidth);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const pageWidth = containerWidth > 0 ? Math.max(240, (containerWidth - 24) * scale) : undefined;
+
+  const [pageAspect, setPageAspect] = useState<number | null>(null);
+  const [renderRange, setRenderRange] = useState({ start: 1, end: 4 });
+
+  const placeholderHeight =
+    pageWidth && pageAspect ? Math.round(pageWidth * pageAspect) : 900;
+
+
+  useEffect(() => {
+    const container = previewContentRef.current;
+    if (!container || !numPages) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .map((entry) => Number((entry.target as HTMLElement).dataset.pageNumber))
+          .filter((value) => Number.isFinite(value) && value > 0);
+
+        if (!visible.length) return;
+
+        setRenderRange((previous) => {
+          const start = Math.max(1, Math.min(...visible) - 2);
+          const end = Math.min(numPages, Math.max(...visible) + 2);
+          return previous.start === start && previous.end === end
+            ? previous
+            : { start, end };
+        });
+      },
+      { root: container, rootMargin: "800px 0px" },
+    );
+
+    Object.values(pageRefs.current).forEach((node) => node && observer.observe(node));
+
+    return () => observer.disconnect();
+  }, [numPages, previewDocId]);
 
   const doc = documents.find((d) => d.id === previewDocId);
   const fileRequest = useMemo(
@@ -449,9 +503,13 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
           >
             {Array.from({ length: numPages }, (_, index) => {
               const pageNumber = index + 1;
+              const shouldRender =
+                pageNumber >= renderRange.start && pageNumber <= renderRange.end;
+
               return (
                 <div
                   key={pageNumber}
+                  data-page-number={pageNumber}
                   ref={(node) => {
                     pageRefs.current[pageNumber] = node;
                   }}
@@ -459,20 +517,35 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
                     "rounded-lg border border-transparent p-1 transition-colors",
                     effectivePage === pageNumber && "border-yellow-300 bg-yellow-50/40",
                   )}
+                  style={shouldRender ? undefined : { height: placeholderHeight }}
                 >
-                  <Page
-                    pageNumber={pageNumber}
-                    scale={scale}
-                    customTextRenderer={(props) => customTextRenderer(pageNumber, props as { str: string; itemIndex: number })}
-                    onGetTextSuccess={(textContent) => {
-                      const items = (textContent?.items ?? []) as Array<{ str?: string }>;
-                      setPageTextItems((previous) => ({
-                        ...previous,
-                        [pageNumber]: items.map((item) => item.str ?? ""),
-                      }));
-                    }}
-                    className="mx-auto shadow-md"
-                  />
+                  {shouldRender ? (
+                    <Page
+                      pageNumber={pageNumber}
+                      width={pageWidth}
+                      customTextRenderer={(props) => customTextRenderer(pageNumber, props as { str: string; itemIndex: number })}
+                      onLoadSuccess={(page) => {
+                        if (pageAspect === null && page.originalWidth) {
+                          setPageAspect(page.originalHeight / page.originalWidth);
+                        }
+                      }}
+                      onGetTextSuccess={(textContent) => {
+                        const items = (textContent?.items ?? []) as Array<{ str?: string }>;
+                        setPageTextItems((previous) => ({
+                          ...previous,
+                          [pageNumber]: items.map((item) => item.str ?? ""),
+                        }));
+                      }}
+                      className="mx-auto shadow-md"
+                    />
+                  ) : (
+                    <div
+                      className="mx-auto flex h-full items-center justify-center rounded bg-white text-xs text-zinc-300 shadow-sm"
+                      style={{ width: pageWidth }}
+                    >
+                      {pageNumber}
+                    </div>
+                  )}
                 </div>
               );
             })}

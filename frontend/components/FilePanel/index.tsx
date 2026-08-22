@@ -34,6 +34,7 @@ export function FilePanel({ className }: FilePanelProps) {
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stageIndex, setStageIndex] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -66,18 +67,24 @@ export function FilePanel({ className }: FilePanelProps) {
   useEffect(() => {
     if (!isUploading) {
       setStageIndex(null);
+      setElapsed(0);
       return;
     }
 
     setStageIndex(0);
-    const timer = window.setInterval(() => {
-      setStageIndex((current) => {
-        if (current === null) return 0;
-        return Math.min(current + 1, STAGES.length - 1);
-      });
-    }, 900);
+    setElapsed(0);
 
-    return () => window.clearInterval(timer);
+    const stageTimer = window.setInterval(() => {
+      setStageIndex((current) =>
+        current === null ? 0 : Math.min(current + 1, STAGES.length - 1),
+      );
+    }, 900);
+    const elapsedTimer = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+
+    return () => {
+      window.clearInterval(stageTimer);
+      window.clearInterval(elapsedTimer);
+    };
   }, [isUploading]);
 
   const handleFiles = useCallback(
@@ -205,10 +212,7 @@ export function FilePanel({ className }: FilePanelProps) {
         {isUploading && stageIndex !== null && (
           <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
             <div className="h-2 overflow-hidden rounded-full bg-zinc-200">
-              <div
-                className="h-full rounded-full bg-zinc-900 transition-all"
-                style={{ width: `${((stageIndex + 1) / STAGES.length) * 100}%` }}
-              />
+              <div className="h-full w-full animate-pulse rounded-full bg-zinc-900" />
             </div>
             <div className="mt-3 flex flex-col gap-2 text-xs text-zinc-500">
               {STAGES.map((stage, index) => (
@@ -225,6 +229,10 @@ export function FilePanel({ className }: FilePanelProps) {
                 </div>
               ))}
             </div>
+            <p className="mt-3 text-[10px] text-zinc-400">
+              {elapsed}s elapsed. Large documents can take a minute or two,
+              please keep this tab open.
+            </p>
           </div>
         )}
 

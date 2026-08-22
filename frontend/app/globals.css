@@ -14,6 +14,11 @@ body {
   user-select: text;
 }
 
+.react-pdf__Page__textContent mark {
+  color: transparent;
+  padding: 0;
+}
+
 [data-search-match="true"] {
   transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
