@@ -198,6 +198,7 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
   const [pageAspect, setPageAspect] = useState<number | null>(null);
   const [renderRange, setRenderRange] = useState({ start: 1, end: 4 });
   const visiblePagesRef = useRef<Set<number>>(new Set());
+  const scrolledSourceRef = useRef<typeof activeSource>(null);
 
   const placeholderHeight =
     pageWidth && pageAspect ? Math.round(pageWidth * pageAspect) : 900;
@@ -371,9 +372,19 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
     if (!activeSource || activeSource.docId !== previewDocId) return;
     if (!highlightedItemIndexes.size) return;
 
+    // Once per citation. The highlight set is recomputed every time another
+    // page finishes building its text layer, and without this guard the reader
+    // is dragged back to the citation each time they scroll somewhere new.
+    if (scrolledSourceRef.current === activeSource) return;
+
     let cancelled = false;
     let attempts = 0;
     let timer = 0;
+
+    const stop = () => {
+      cancelled = true;
+      scrolledSourceRef.current = activeSource;
+    };
 
     const tryScroll = () => {
       if (cancelled) return;
@@ -385,21 +396,34 @@ export function PreviewPanel({ className }: PreviewPanelProps) {
 
       if (firstMatch) {
         firstMatch.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        stop();
         return;
       }
 
       if (attempts < 40) {
         attempts += 1;
         timer = window.setTimeout(tryScroll, 50);
+      } else {
+        stop();
       }
     };
 
     const frame = window.requestAnimationFrame(tryScroll);
 
+    // Wheel, touch and keys are user-initiated; our own smooth scrolling does
+    // not raise them, so this yields the moment the reader takes over.
+    const container = previewContentRef.current;
+    container?.addEventListener("wheel", stop, { passive: true });
+    container?.addEventListener("touchmove", stop, { passive: true });
+    container?.addEventListener("keydown", stop);
+
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
+      container?.removeEventListener("wheel", stop);
+      container?.removeEventListener("touchmove", stop);
+      container?.removeEventListener("keydown", stop);
     };
   }, [activeSource, highlightedItemIndexes, previewDocId]);
 
