@@ -3,14 +3,23 @@ export interface ModelOption {
   label: string;
 }
 
-const FALLBACK_MODEL = "google/gemini-3-flash-preview";
-
-function readNumber(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+export interface ClientConfig {
+  availableModels: ModelOption[];
+  defaultModel: string;
+  maxFilesPerSession: number;
+  maxFileSizeMb: number;
 }
 
-function toLabel(id: string): string {
+export const MODEL_STORAGE_KEY = "chat_model";
+
+export const BACKEND_URL =
+  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
+
+/**
+ * Derived from the id rather than looked up in a table: a table of model names
+ * would need updating every time a provider ships or retires one.
+ */
+export function modelLabel(id: string): string {
   const name = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
   return name
     .split(/[-_]/)
@@ -20,39 +29,46 @@ function toLabel(id: string): string {
 }
 
 /**
- * The chat model is configuration, not a user choice. It comes from
- * NEXT_PUBLIC_CHAT_MODEL, which is inlined at build time, and the backend
- * independently validates it against its own AVAILABLE_MODELS. Nothing here
- * can widen what the backend will accept.
+ * Placeholder used before the server answers, and if it never does. It carries
+ * no model list on purpose: the server owns that, and guessing here would
+ * recreate the duplicate source of truth this endpoint exists to remove.
  */
-export const CHAT_MODEL =
-  process.env.NEXT_PUBLIC_CHAT_MODEL?.trim() || FALLBACK_MODEL;
+export const EMPTY_CONFIG: ClientConfig = {
+  availableModels: [],
+  defaultModel: "",
+  maxFilesPerSession: 0,
+  maxFileSizeMb: 0,
+};
 
-export const AVAILABLE_MODELS: ModelOption[] = [
-  { id: CHAT_MODEL, label: toLabel(CHAT_MODEL) },
-];
-
-export const MODEL_STORAGE_KEY = "chat_model";
-
-export const MAX_FILES_PER_SESSION = readNumber(
-  process.env.NEXT_PUBLIC_MAX_FILES_PER_SESSION,
-  2,
-);
-
-export const MAX_FILE_SIZE_MB = readNumber(
-  process.env.NEXT_PUBLIC_MAX_FILE_SIZE_MB,
-  5,
-);
-
-export function isSupportedModel(model: string | null | undefined): model is string {
-  return Boolean(model && AVAILABLE_MODELS.some((option) => option.id === model));
+interface RawConfig {
+  available_models?: unknown;
+  default_model?: unknown;
+  max_files_per_session?: unknown;
+  max_file_size_mb?: unknown;
 }
 
-export function normalizeModel(model: string | null | undefined): string {
-  return isSupportedModel(model) ? model : AVAILABLE_MODELS[0].id;
+function toNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-export const DEFAULT_MODEL = normalizeModel(CHAT_MODEL);
+export function parseClientConfig(raw: RawConfig): ClientConfig {
+  const ids = Array.isArray(raw.available_models)
+    ? raw.available_models.filter((id): id is string => typeof id === "string")
+    : [];
 
-export const BACKEND_URL =
-  process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
+  return {
+    availableModels: ids.map((id) => ({ id, label: modelLabel(id) })),
+    defaultModel:
+      typeof raw.default_model === "string" && raw.default_model
+        ? raw.default_model
+        : (ids[0] ?? ""),
+    maxFilesPerSession: toNumber(raw.max_files_per_session, 0),
+    maxFileSizeMb: toNumber(raw.max_file_size_mb, 0),
+  };
+}
+
+export async function fetchClientConfig(signal?: AbortSignal): Promise<ClientConfig> {
+  const response = await fetch(`${BACKEND_URL}/config`, { signal });
+  if (!response.ok) throw new Error(`Config request failed: ${response.status}`);
+  return parseClientConfig((await response.json()) as RawConfig);
+}

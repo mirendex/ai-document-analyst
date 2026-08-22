@@ -5,8 +5,6 @@ import { uploadFiles, deleteDocument, listDocuments, clearSession } from "@/lib/
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-import { MAX_FILES_PER_SESSION, MAX_FILE_SIZE_MB } from "@/lib/config";
-
 const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
 
 const SAMPLE_FILE = {
@@ -31,6 +29,7 @@ export function FilePanel({ className }: FilePanelProps) {
     previewDocId,
     clearAll,
     setMobileTab,
+    config,
   } = useStore();
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +150,10 @@ export function FilePanel({ className }: FilePanelProps) {
     <aside className={cn("flex h-full min-h-0 w-full shrink-0 flex-col bg-white md:w-64 md:border-r md:border-zinc-200", className)}>
       <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
         <span className="text-sm font-semibold text-zinc-800">Documents</span>
-        <span className="text-xs text-zinc-500">{documents.length}/{MAX_FILES_PER_SESSION}</span>
+        <span className="text-xs text-zinc-500">
+          {documents.length}
+          {config.maxFilesPerSession > 0 && `/${config.maxFilesPerSession}`}
+        </span>
       </div>
 
       <div className="flex flex-col gap-3 p-3">
@@ -175,7 +177,10 @@ export function FilePanel({ className }: FilePanelProps) {
           <p className="text-center text-xs text-zinc-500">
             {isUploading ? "Uploading..." : "Drop files here or click to browse"}
           </p>
-          <p className="text-[10px] text-zinc-400">PDF, DOCX, TXT · max {MAX_FILE_SIZE_MB} MB</p>
+          <p className="text-[10px] text-zinc-400">
+            PDF, DOCX, TXT
+            {config.maxFileSizeMb > 0 && ` · max ${config.maxFileSizeMb} MB`}
+          </p>
         </div>
 
         {documents.length === 0 && !isUploading && (

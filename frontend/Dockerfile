@@ -8,17 +8,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# NEXT_PUBLIC_* values are inlined at build time, so they have to arrive here
-# as build args rather than at container start.
-ARG NEXT_PUBLIC_CHAT_MODEL
-ARG NEXT_PUBLIC_MAX_FILES_PER_SESSION
-ARG NEXT_PUBLIC_MAX_FILE_SIZE_MB
-
 ENV NEXT_PUBLIC_BACKEND_URL=/api
-ENV NEXT_PUBLIC_CHAT_MODEL=$NEXT_PUBLIC_CHAT_MODEL
-ENV NEXT_PUBLIC_MAX_FILES_PER_SESSION=$NEXT_PUBLIC_MAX_FILES_PER_SESSION
-ENV NEXT_PUBLIC_MAX_FILE_SIZE_MB=$NEXT_PUBLIC_MAX_FILE_SIZE_MB
-
 RUN npm run build
 
 FROM node:22-alpine AS runner

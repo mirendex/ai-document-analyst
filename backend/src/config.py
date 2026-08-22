@@ -9,8 +9,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 class Settings(BaseSettings):
     OPENROUTER_API_KEY: str = ""
-    CHAT_MODEL: str = "google/gemini-3-flash-preview"
-    EMBEDDING_MODEL: str = "qwen/qwen3-embedding-8b"
+    # No default model id on purpose. Model ids are retired and renamed often,
+    # so a value baked in here would quietly become invalid and fail at the
+    # provider instead of at startup. Pick a current one from
+    # https://openrouter.ai/models and set it in .env.
+    CHAT_MODEL: str = ""
+    EMBEDDING_MODEL: str = ""
     LOCAL_EMBEDDING_DIM: int = 256
     CHROMA_HOST: str = ""
     CHROMA_PORT: int = 8000
@@ -20,14 +24,16 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./data/uploads"
     MAX_FILE_SIZE_MB: int = 50
     MAX_FILES_PER_SESSION: int = 15
+
     MAX_CHUNKS_FOR_CONTEXT: int = 5
     MIN_RELEVANCE_SCORE: float = 0.7
     CHUNK_SIZE: int = 1000
     CHUNK_OVERLAP: int = 100
     BACKEND_URL: str = "http://localhost:8000"
     CORS_ORIGINS: str = "http://localhost:3000"
-    # Left empty on purpose: it defaults to exactly the configured CHAT_MODEL.
-    # Set it explicitly (comma-separated) only if you want to allow several.
+    # Models a client may request. Left empty, it becomes exactly CHAT_MODEL
+    # and the picker disappears. List several (comma-separated) to offer a
+    # choice; a public deployment capping spend usually wants just the one.
     AVAILABLE_MODELS: tuple[str, ...] = ()
 
     model_config = {
@@ -37,10 +43,26 @@ class Settings(BaseSettings):
     }
 
     @model_validator(mode="after")
-    def _default_available_models(self) -> "Settings":
-        if not self.AVAILABLE_MODELS:
+    def _reconcile_models(self) -> "Settings":
+        if not self.AVAILABLE_MODELS and self.CHAT_MODEL:
             self.AVAILABLE_MODELS = (self.CHAT_MODEL,)
+        # A deployment that pins AVAILABLE_MODELS but forgets CHAT_MODEL would
+        # otherwise default to a model it has just disallowed.
+        if self.AVAILABLE_MODELS and self.CHAT_MODEL not in self.AVAILABLE_MODELS:
+            self.CHAT_MODEL = self.AVAILABLE_MODELS[0]
         return self
+
+    def missing_required(self) -> list[str]:
+        """Settings with no sensible default, checked at startup."""
+        return [
+            name
+            for name, value in (
+                ("OPENROUTER_API_KEY", self.OPENROUTER_API_KEY),
+                ("CHAT_MODEL", self.CHAT_MODEL),
+                ("EMBEDDING_MODEL", self.EMBEDDING_MODEL),
+            )
+            if not value
+        ]
 
 
 settings = Settings()

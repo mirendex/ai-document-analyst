@@ -1,5 +1,7 @@
 import pytest
 
+from tests.conftest import TEST_MODEL
+
 SESSION_ID = "test-session-001"
 HEADERS = {"X-Session-ID": SESSION_ID}
 
@@ -7,13 +9,13 @@ HEADERS = {"X-Session-ID": SESSION_ID}
 @pytest.mark.asyncio
 class TestChatValidation:
     async def test_chat_without_session_id_returns_400(self, client):
-        resp = await client.post("/chat", json={"question": "hi", "model": "google/gemini-3-flash-preview"})
+        resp = await client.post("/chat", json={"question": "hi", "model": TEST_MODEL})
         assert resp.status_code == 400
 
     async def test_chat_blank_question_returns_422(self, client):
         resp = await client.post(
             "/chat",
-            json={"question": "   ", "model": "google/gemini-3-flash-preview"},
+            json={"question": "   ", "model": TEST_MODEL},
             headers=HEADERS,
         )
         assert resp.status_code == 422
@@ -29,7 +31,7 @@ class TestChatValidation:
     async def test_chat_no_documents_streams_fallback_message(self, client):
         resp = await client.post(
             "/chat",
-            json={"question": "hello", "model": "google/gemini-3-flash-preview"},
+            json={"question": "hello", "model": TEST_MODEL},
             headers=HEADERS,
         )
         assert resp.status_code == 200

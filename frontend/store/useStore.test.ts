@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useStore } from "./useStore";
-import { DEFAULT_MODEL, MODEL_STORAGE_KEY } from "@/lib/config";
+import { MODEL_STORAGE_KEY, parseClientConfig } from "@/lib/config";
 import { Document, Message } from "@/lib/types";
+
+const serverConfig = parseClientConfig({
+  available_models: ["vendor/model-a", "vendor/model-b"],
+  default_model: "vendor/model-a",
+  max_files_per_session: 15,
+  max_file_size_mb: 50,
+});
 
 const doc = (id: string): Document => ({
   id,
@@ -57,13 +64,30 @@ describe("useStore", () => {
     expect(useStore.getState().messages).toEqual([]);
   });
 
-  it("persists the configured model to localStorage and normalizes invalid values", () => {
-    useStore.getState().setModel(DEFAULT_MODEL);
-    expect(useStore.getState().model).toBe(DEFAULT_MODEL);
-    expect(localStorage.getItem(MODEL_STORAGE_KEY)).toBe(DEFAULT_MODEL);
+  it("persists a model the server allows and rejects one it does not", () => {
+    useStore.getState().applyConfig(serverConfig);
 
-    useStore.getState().setModel("not-a-real-model");
-    expect(useStore.getState().model).toBe(DEFAULT_MODEL);
+    useStore.getState().setModel("vendor/model-b");
+    expect(useStore.getState().model).toBe("vendor/model-b");
+    expect(localStorage.getItem(MODEL_STORAGE_KEY)).toBe("vendor/model-b");
+
+    useStore.getState().setModel("vendor/not-offered");
+    expect(useStore.getState().model).toBe("vendor/model-b");
+  });
+
+  it("falls back to the server default when the remembered model is gone", () => {
+    useStore.getState().setModel("vendor/model-b");
+    useStore.getState().applyConfig(
+      parseClientConfig({
+        available_models: ["vendor/model-a"],
+        default_model: "vendor/model-a",
+        max_files_per_session: 2,
+        max_file_size_mb: 5,
+      }),
+    );
+
+    expect(useStore.getState().model).toBe("vendor/model-a");
+    expect(useStore.getState().config.maxFilesPerSession).toBe(2);
   });
 
   it("clearAll resets documents, messages, preview and active source", () => {

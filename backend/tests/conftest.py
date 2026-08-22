@@ -18,6 +18,9 @@ from src.models.db_models import Base
 from src.services.embedding_service import EmbeddingService
 from src.services.vector_store import VectorStore
 
+# Deliberately not a real provider id: tests assert behaviour, not catalogue.
+TEST_MODEL = "test/model"
+
 
 @pytest_asyncio.fixture
 async def db_engine():
@@ -72,6 +75,9 @@ def tmp_upload_dir(tmp_path):
 async def client(db_session, vector_store, tmp_upload_dir, monkeypatch):
     from src.config import settings as _settings
     monkeypatch.setattr(_settings, "UPLOAD_DIR", tmp_upload_dir)
+    # Tests must not depend on any real model id, which would rot.
+    monkeypatch.setattr(_settings, "CHAT_MODEL", TEST_MODEL)
+    monkeypatch.setattr(_settings, "AVAILABLE_MODELS", (TEST_MODEL,))
 
     from main import app
 

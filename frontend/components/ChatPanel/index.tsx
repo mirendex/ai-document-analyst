@@ -18,6 +18,8 @@ export function ChatPanel({ className }: ChatPanelProps) {
     model,
     isChatLoading,
     documents,
+    config,
+    setModel,
     addMessage,
     updateLastMessage,
     setChatLoading,
@@ -100,6 +102,17 @@ export function ChatPanel({ className }: ChatPanelProps) {
       <header className="hidden items-center justify-between border-b border-zinc-200 bg-white px-4 py-2 md:flex">
         <h1 className="text-sm font-semibold text-zinc-800">AI Document Analyst</h1>
         <div className="flex items-center gap-2">
+          {config.availableModels.length > 1 && (
+            <select
+              className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-700 focus:outline-none"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              {config.availableModels.map((m) => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </select>
+          )}
           <Button variant="ghost" size="icon" onClick={clearChat} title="Clear chat">
             <Trash2 className="h-4 w-4 text-zinc-500" />
           </Button>

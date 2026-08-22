@@ -13,7 +13,7 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 
 ## Features
 
-- Upload documents (PDF, DOCX, TXT); limits are configurable via `MAX_FILES_PER_SESSION` and `MAX_FILE_SIZE_MB`
+- Upload up to 15 documents (PDF, DOCX, TXT, max 50 MB each), configurable via `MAX_FILES_PER_SESSION` and `MAX_FILE_SIZE_MB`
 - Load a bundled sample document in one click when you have no file to hand
   (generate it once with `python3 scripts/make_sample.py`)
 - Restore uploaded documents for the current browser session
@@ -24,7 +24,8 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 - Preview PDF, DOCX, and TXT files in the right-side pane
 - Search inside the preview pane and jump through matches
 - Resize the desktop preview pane by dragging its left edge
-- Chat model is set server-side via `CHAT_MODEL`; add entries to `AVAILABLE_MODELS` to allow more
+- Model picker in the header, listing whatever `AVAILABLE_MODELS` allows; with a
+  single model configured the picker hides itself
 - Responsive layout with mobile tabs for Files, Chat, and Document
 - Session-isolated with one-click session reset
 
@@ -93,8 +94,9 @@ All settings via `.env` (see `.env.example`):
 | Variable | Default | Description |
 |---|---|---|
 | `OPENROUTER_API_KEY` | — | Required. Single key for chat and embeddings |
-| `CHAT_MODEL` | `google/gemini-3-flash-preview` | Default chat model |
-| `EMBEDDING_MODEL` | `qwen/qwen3-embedding-8b` | Embedding model |
+| `CHAT_MODEL` | — | Required. Chat model id, see [openrouter.ai/models](https://openrouter.ai/models) |
+| `EMBEDDING_MODEL` | — | Required. Embedding model id |
+| `AVAILABLE_MODELS` | `CHAT_MODEL` | Comma-separated ids a client may request |
 | `CHROMA_HOST` | empty | Optional remote ChromaDB host |
 | `CHROMA_PORT` | `8000` | Remote ChromaDB port |
 | `MAX_FILE_SIZE_MB` | `50` | Max upload size per file |

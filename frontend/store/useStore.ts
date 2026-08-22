@@ -1,6 +1,6 @@
 "use client";
 import { create } from "zustand";
-import { DEFAULT_MODEL, MODEL_STORAGE_KEY, normalizeModel } from "@/lib/config";
+import { ClientConfig, EMPTY_CONFIG, MODEL_STORAGE_KEY } from "@/lib/config";
 import { Document, Message } from "@/lib/types";
 
 type MobileTab = "files" | "chat" | "preview";
@@ -16,6 +16,7 @@ interface AppState {
   documents: Document[];
   messages: Message[];
   model: string;
+  config: ClientConfig;
   isUploading: boolean;
   isChatLoading: boolean;
   activeSource: ActiveSource | null;
@@ -28,6 +29,7 @@ interface AppState {
   addMessage: (msg: Message) => void;
   updateLastMessage: (patch: Partial<Message>) => void;
   setModel: (model: string) => void;
+  applyConfig: (config: ClientConfig) => void;
   setUploading: (v: boolean) => void;
   setChatLoading: (v: boolean) => void;
   setActiveSource: (src: ActiveSource | null) => void;
@@ -37,18 +39,18 @@ interface AppState {
   clearAll: () => void;
 }
 
-function getInitialModel(): string {
-  if (typeof window === "undefined") {
-    return DEFAULT_MODEL;
-  }
-
-  return normalizeModel(window.localStorage.getItem(MODEL_STORAGE_KEY) ?? DEFAULT_MODEL);
+function getStoredModel(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(MODEL_STORAGE_KEY) ?? "";
 }
 
 export const useStore = create<AppState>((set) => ({
   documents: [],
   messages: [],
-  model: getInitialModel(),
+  // Remembered preference only. It is reconciled against the server's list in
+  // applyConfig, because only the server knows which models are allowed.
+  model: getStoredModel(),
+  config: EMPTY_CONFIG,
   isUploading: false,
   isChatLoading: false,
   activeSource: null,
@@ -69,13 +71,34 @@ export const useStore = create<AppState>((set) => ({
       return { messages: msgs };
     }),
 
-  setModel: (model) => {
-    const nextModel = normalizeModel(model);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(MODEL_STORAGE_KEY, nextModel);
-    }
-    set({ model: nextModel });
-  },
+  setModel: (model) =>
+    set((s) => {
+      const allowed = s.config.availableModels.map((option) => option.id);
+      // Before the config arrives there is nothing to validate against, so the
+      // value is accepted and reconciled later by applyConfig.
+      const nextModel =
+        allowed.length === 0 || allowed.includes(model)
+          ? model
+          : s.model || s.config.defaultModel;
+
+      if (typeof window !== "undefined" && nextModel) {
+        window.localStorage.setItem(MODEL_STORAGE_KEY, nextModel);
+      }
+      return { model: nextModel };
+    }),
+
+  applyConfig: (config) =>
+    set((s) => {
+      const allowed = config.availableModels.map((option) => option.id);
+      const nextModel = allowed.includes(s.model)
+        ? s.model
+        : config.defaultModel || allowed[0] || "";
+
+      if (typeof window !== "undefined" && nextModel) {
+        window.localStorage.setItem(MODEL_STORAGE_KEY, nextModel);
+      }
+      return { config, model: nextModel };
+    }),
   setUploading: (v) => set({ isUploading: v }),
   setChatLoading: (v) => set({ isChatLoading: v }),
   setActiveSource: (src) => set({ activeSource: src }),
