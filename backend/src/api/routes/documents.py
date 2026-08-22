@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 import uuid
@@ -23,6 +24,8 @@ from src.models.schemas import (
 )
 from src.services.document_processor import DocumentProcessor
 from src.services.vector_store import VectorStore
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -83,6 +86,7 @@ async def upload_files(
             await repo.create(doc)
             results.append(doc)
         except Exception as e:
+            logger.exception("Failed to process %s", safe_filename)
             if os.path.exists(file_path):
                 os.remove(file_path)
             vector_store.delete_document(session_id, doc_id)
