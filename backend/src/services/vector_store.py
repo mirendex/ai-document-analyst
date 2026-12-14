@@ -6,6 +6,7 @@ import re
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "FALSE")
 os.environ.setdefault("CHROMA_OTEL_GRANULARITY", "none")
 
+import anyio
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 from chromadb.telemetry.product import posthog as chroma_posthog
@@ -21,11 +22,18 @@ chroma_posthog.posthog.disabled = True
 chroma_posthog.posthog.capture = lambda *args, **kwargs: None
 
 
+class EmbeddingDimensionMismatchError(RuntimeError):
+    """The session was indexed with an embedding model of another dimension."""
+
+
 class VectorStore:
-    def __init__(self, embedding_service: EmbeddingService):
+    def __init__(self, embedding_service: EmbeddingService, client=None):
         chroma_settings = ChromaSettings(anonymized_telemetry=False)
 
-        if settings.CHROMA_HOST:
+        if client is not None:
+            # Injected client, e.g. an in-memory one for evals and tests.
+            self.client = client
+        elif settings.CHROMA_HOST:
             self.client = chromadb.HttpClient(
                 host=settings.CHROMA_HOST,
                 port=settings.CHROMA_PORT,
@@ -69,7 +77,8 @@ class VectorStore:
         ]
 
         batch_size = 100
-        try:
+
+        def _add_all() -> None:
             for i in range(0, len(ids), batch_size):
                 end = i + batch_size
                 collection.add(
@@ -78,25 +87,21 @@ class VectorStore:
                     documents=texts[i:end],
                     metadatas=metadatas[i:end],
                 )
+
+        try:
+            # Chroma's client is synchronous; keep it off the event loop.
+            await anyio.to_thread.run_sync(_add_all)
         except Exception as exc:
             if not self._is_dimension_mismatch(exc):
                 raise
-
+            # Do not drop the collection: it holds the other documents of this
+            # session. Leave the data as is and let the caller report the problem.
             logger.warning(
-                "Collection %s has incompatible embedding dimensionality, recreating it",
-                collection_name,
+                "Collection %s was indexed with another embedding dimension", collection_name
             )
-            self.delete_session(session_id)
-            collection = self._get_or_create_collection(collection_name)
-
-            for i in range(0, len(ids), batch_size):
-                end = i + batch_size
-                collection.add(
-                    ids=ids[i:end],
-                    embeddings=embeddings[i:end],
-                    documents=texts[i:end],
-                    metadatas=metadatas[i:end],
-                )
+            raise EmbeddingDimensionMismatchError(
+                "This session was indexed with a different embedding model"
+            ) from exc
 
     async def query(
         self,
@@ -113,11 +118,21 @@ class VectorStore:
 
         query_embedding = await self.embedding_service.embed_query(query_text)
 
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=n_results,
-            include=["documents", "metadatas", "distances"],
-        )
+        def _query():
+            return collection.query(
+                query_embeddings=[query_embedding],
+                n_results=n_results,
+                include=["documents", "metadatas", "distances"],
+            )
+
+        try:
+            results = await anyio.to_thread.run_sync(_query)
+        except Exception as exc:
+            if self._is_dimension_mismatch(exc):
+                raise EmbeddingDimensionMismatchError(
+                    "This session was indexed with a different embedding model"
+                ) from exc
+            raise
 
         if not results["ids"] or not results["ids"][0]:
             return []

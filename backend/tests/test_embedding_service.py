@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from openai import APIConnectionError
 
-from src.services.embedding_service import EmbeddingService
+from src.services.embedding_service import EmbeddingService, EmbeddingUnavailableError
 
 
 @pytest.mark.asyncio
@@ -21,9 +21,9 @@ async def test_embed_texts_uses_local_fallback_without_api_key(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_embed_texts_falls_back_after_connection_errors(monkeypatch):
+async def test_embed_texts_raises_after_connection_errors(monkeypatch):
+    """A remote failure must not switch to local vectors from another space."""
     monkeypatch.setattr("src.services.embedding_service.settings.OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setattr("src.services.embedding_service.settings.LOCAL_EMBEDDING_DIM", 16)
 
     service = EmbeddingService()
     service.client = MagicMock()
@@ -34,9 +34,8 @@ async def test_embed_texts_falls_back_after_connection_errors(monkeypatch):
     sleep_mock = AsyncMock()
     monkeypatch.setattr("src.services.embedding_service.asyncio.sleep", sleep_mock)
 
-    embeddings = await service.embed_texts(["Fallback text"])
+    with pytest.raises(EmbeddingUnavailableError):
+        await service.embed_texts(["Fallback text"])
 
-    assert len(embeddings) == 1
-    assert len(embeddings[0]) == 16
     assert service.client.embeddings.create.await_count == 3
     assert sleep_mock.await_count == 2

@@ -16,6 +16,10 @@ _RETRY_DELAY = 2.0
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
+class EmbeddingUnavailableError(RuntimeError):
+    """The remote embedding API failed after all retries."""
+
+
 class EmbeddingService:
     def __init__(self):
         self.client = None
@@ -25,7 +29,7 @@ class EmbeddingService:
                 base_url="https://openrouter.ai/api/v1",
                 timeout=60.0,
                 default_headers={
-                    "HTTP-Referer": "https://github.com/popa098/ai-document-analyst",
+                    "HTTP-Referer": "https://github.com/mirendex/ai-document-analyst",
                     "X-Title": "AI Document Analyst",
                 },
             )
@@ -83,12 +87,12 @@ class EmbeddingService:
             except APIStatusError as e:
                 raise RuntimeError(f"Embedding API error {e.status_code}: {e.message}") from e
 
-        logger.warning(
-            "Embedding failed after %d attempts (%s), falling back to local embeddings",
-            _MAX_RETRIES,
-            last_exc,
-        )
-        return self._embed_batch_locally(batch)
+        # Local hashing vectors live in a different space (and usually a different
+        # dimension) than the remote model, so mixing them into a collection that
+        # already holds remote vectors would break retrieval. Fail loudly instead.
+        raise EmbeddingUnavailableError(
+            f"Embedding API unavailable after {_MAX_RETRIES} attempts"
+        ) from last_exc
 
     async def embed_query(self, text: str) -> list[float]:
         result = await self.embed_texts([text])

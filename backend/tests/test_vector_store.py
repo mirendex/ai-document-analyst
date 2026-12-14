@@ -129,7 +129,9 @@ class TestVectorStoreAddAndQuery:
         assert len(results) >= 1
         assert results[0]["metadata"]["doc_id"] == "doc-1"
 
-    async def test_add_recreates_collection_when_dimensions_change(self):
+    async def test_dimension_change_keeps_existing_documents(self):
+        from src.services.vector_store import EmbeddingDimensionMismatchError
+
         store, svc = make_vector_store(n_dims=256)
         session_id = "dimension-change-session"
         await store.add_chunks(session_id, "doc-old", make_chunks(1))
@@ -139,14 +141,22 @@ class TestVectorStoreAddAndQuery:
         )
         store.embedding_service = svc
 
-        await store.add_chunks(session_id, "doc-new", make_chunks(2, doc_id="doc-new"))
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await store.add_chunks(session_id, "doc-new", make_chunks(2, doc_id="doc-new"))
 
         col = store.client.get_collection(store._collection_name(session_id))
-        new_docs = col.get(where={"doc_id": "doc-new"})
-        old_docs = col.get(where={"doc_id": "doc-old"})
+        assert len(col.get(where={"doc_id": "doc-old"})["ids"]) == 1
+        assert col.get(where={"doc_id": "doc-new"})["ids"] == []
 
-        assert len(new_docs["ids"]) == 2
-        assert old_docs["ids"] == []
+    async def test_query_with_other_dimension_raises_clear_error(self):
+        from src.services.vector_store import EmbeddingDimensionMismatchError
+
+        store, _svc = make_vector_store(n_dims=8)
+        await store.add_chunks("query-dim-session", "doc-1", make_chunks(2))
+        store.embedding_service.embed_query = AsyncMock(return_value=[0.1] * 16)
+
+        with pytest.raises(EmbeddingDimensionMismatchError):
+            await store.query("query-dim-session", "chunk")
 
 
 @pytest.mark.asyncio
