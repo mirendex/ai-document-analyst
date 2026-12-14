@@ -38,3 +38,21 @@ class TestChatValidation:
         body = resp.text
         assert "couldn't find this information" in body
         assert '"type": "done"' in body
+
+
+@pytest.mark.asyncio
+class TestChatErrors:
+    async def test_retrieval_failure_streams_safe_error(self, client, vector_store, monkeypatch):
+        async def boom(*_args, **_kwargs):
+            raise RuntimeError("chroma at 10.0.0.5 refused, token=xyz")
+
+        monkeypatch.setattr(vector_store, "query", boom)
+        resp = await client.post(
+            "/chat",
+            json={"question": "hello", "model": TEST_MODEL},
+            headers=HEADERS,
+        )
+        assert resp.status_code == 200
+        assert '"type": "error"' in resp.text
+        assert "xyz" not in resp.text and "10.0.0.5" not in resp.text
+        assert '"type": "done"' in resp.text

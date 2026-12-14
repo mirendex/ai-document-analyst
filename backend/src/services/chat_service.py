@@ -18,6 +18,9 @@ Rules:
 - Be concise. Prefer bullet points for lists of facts.
 - Never make up information or use outside knowledge."""
 
+RETRIEVAL_ERROR_MESSAGE = "Could not search the documents right now. Please try again in a moment."
+MODEL_ERROR_MESSAGE = "The model did not answer. Please try again or pick another model."
+
 
 class ChatService:
     def __init__(self, vector_store: VectorStore):
@@ -28,7 +31,7 @@ class ChatService:
                 api_key=settings.OPENROUTER_API_KEY,
                 base_url="https://openrouter.ai/api/v1",
                 default_headers={
-                    "HTTP-Referer": "https://github.com/popa098/ai-document-analyst",
+                    "HTTP-Referer": "https://github.com/mirendex/ai-document-analyst",
                     "X-Title": "AI Document Analyst",
                 },
             )
@@ -39,11 +42,17 @@ class ChatService:
         question: str,
         model: str,
     ) -> AsyncGenerator[str, None]:
-        chunks = await self.vector_store.query(
-            session_id,
-            question,
-            n_results=settings.MAX_CHUNKS_FOR_CONTEXT,
-        )
+        try:
+            chunks = await self.vector_store.query(
+                session_id,
+                question,
+                n_results=settings.MAX_CHUNKS_FOR_CONTEXT,
+            )
+        except Exception:
+            logger.exception("Retrieval failed for session %s", session_id)
+            yield self._event("error", {"message": RETRIEVAL_ERROR_MESSAGE})
+            yield self._event("done", {})
+            return
 
         if not chunks:
             yield self._event("token", {"content": "I couldn't find this information in the provided documents."})
@@ -81,9 +90,11 @@ class ChatService:
                 if delta and delta.content:
                     yield self._event("token", {"content": delta.content})
 
-        except Exception as e:
+        except Exception:
+            # Provider errors can carry request ids, account details or raw payloads.
+            # Log them in full, show the user a short message.
             logger.exception("Streaming error")
-            yield self._event("error", {"message": str(e)})
+            yield self._event("error", {"message": MODEL_ERROR_MESSAGE})
             yield self._event("done", {})
             return
 

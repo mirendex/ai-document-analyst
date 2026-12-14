@@ -23,7 +23,8 @@ from src.models.schemas import (
     DocumentResponse,
 )
 from src.services.document_processor import DocumentProcessor
-from src.services.vector_store import VectorStore
+from src.services.embedding_service import EmbeddingUnavailableError
+from src.services.vector_store import EmbeddingDimensionMismatchError, VectorStore
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +70,13 @@ async def upload_files(
         await anyio.Path(file_path).write_bytes(content)
 
         try:
-            pages = processor.parse(file_path, safe_filename)
-            page_count = processor.count_pages(file_path, safe_filename)
-            chunks = processor.chunk(pages)
+            # Parsing PDFs and DOCX is CPU-bound and synchronous; run it in a worker
+            # thread so one large upload does not block every other request.
+            pages = await anyio.to_thread.run_sync(processor.parse, file_path, safe_filename)
+            page_count = await anyio.to_thread.run_sync(
+                processor.count_pages, file_path, safe_filename
+            )
+            chunks = await anyio.to_thread.run_sync(processor.chunk, pages)
             await vector_store.add_chunks(session_id, doc_id, chunks)
 
             doc = Document(
@@ -90,12 +95,29 @@ async def upload_files(
             if os.path.exists(file_path):
                 os.remove(file_path)
             vector_store.delete_document(session_id, doc_id)
-            raise HTTPException(
-                status_code=422,
-                detail=f"Failed to process {safe_filename}: {e!s}",
-            ) from e
+            status_code, detail = _upload_error(safe_filename, e)
+            raise HTTPException(status_code=status_code, detail=detail) from e
 
     return results
+
+
+def _upload_error(filename: str, exc: Exception) -> tuple[int, str]:
+    """Map a processing failure to a status and a message that is safe to show.
+
+    The raw exception goes to the log only: parser and provider errors can carry
+    file paths, request ids or account details.
+    """
+    if isinstance(exc, EmbeddingDimensionMismatchError):
+        return 409, (
+            "This session was indexed with a different embedding model. "
+            "Clear the session and upload the files again."
+        )
+    if isinstance(exc, EmbeddingUnavailableError):
+        return 503, "The embedding service is unavailable. Please try again in a moment."
+    if isinstance(exc, ValueError):
+        # Raised by DocumentProcessor with a message written for the user.
+        return 422, f"Failed to process {filename}: {exc}"
+    return 422, f"Failed to process {filename}. The file may be damaged or password-protected."
 
 
 @router.get("/documents", response_model=list[DocumentResponse])

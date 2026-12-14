@@ -218,3 +218,54 @@ class TestClearSession:
         resp = await client.delete("/session", headers={"X-Session-ID": "empty-clear"})
         assert resp.status_code == 200
         assert resp.json()["deleted_count"] == 0
+
+
+@pytest.mark.asyncio
+class TestUploadErrors:
+    async def _upload(self, client):
+        return await client.post(
+            "/upload",
+            files=[("files", ("notes.txt", io.BytesIO(b"Quarterly revenue grew. " * 20), "text/plain"))],
+            headers=HEADERS,
+        )
+
+    async def test_internal_error_text_is_not_returned(self, client, vector_store, monkeypatch):
+        async def boom(*_args, **_kwargs):
+            raise RuntimeError("secret internal path /var/lib/app/key=abc123")
+
+        monkeypatch.setattr(vector_store, "add_chunks", boom)
+        resp = await self._upload(client)
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "notes.txt" in detail
+        assert "abc123" not in detail and "/var/lib" not in detail
+
+    async def test_embedding_outage_returns_503(self, client, vector_store, monkeypatch):
+        from src.services.embedding_service import EmbeddingUnavailableError
+
+        async def down(*_args, **_kwargs):
+            raise EmbeddingUnavailableError("provider timeout, request id 42")
+
+        monkeypatch.setattr(vector_store, "add_chunks", down)
+        resp = await self._upload(client)
+        assert resp.status_code == 503
+        assert "request id" not in resp.json()["detail"]
+
+    async def test_dimension_mismatch_returns_409(self, client, vector_store, monkeypatch):
+        from src.services.vector_store import EmbeddingDimensionMismatchError
+
+        async def mismatch(*_args, **_kwargs):
+            raise EmbeddingDimensionMismatchError("dims")
+
+        monkeypatch.setattr(vector_store, "add_chunks", mismatch)
+        resp = await self._upload(client)
+        assert resp.status_code == 409
+
+    async def test_failed_upload_leaves_no_record(self, client, vector_store, monkeypatch):
+        async def boom(*_args, **_kwargs):
+            raise RuntimeError("x")
+
+        monkeypatch.setattr(vector_store, "add_chunks", boom)
+        await self._upload(client)
+        resp = await client.get("/documents", headers=HEADERS)
+        assert resp.json() == []
