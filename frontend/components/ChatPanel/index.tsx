@@ -185,7 +185,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
                               )}
                             >
                               <div className="font-medium text-zinc-700">
-                                {src.file} — p.{src.page}
+                                {src.file}, p. {src.page}
                                 {!docAvailable && " (removed)"}
                               </div>
                               <div className="mt-0.5 line-clamp-2 text-zinc-500">{src.text}</div>

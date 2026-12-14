@@ -14,10 +14,11 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 ## Features
 
 - Upload up to 15 documents (PDF, DOCX, TXT, max 50 MB each), configurable via `MAX_FILES_PER_SESSION` and `MAX_FILE_SIZE_MB`
-- Load a bundled sample document in one click when you have no file to hand
-  (generate it once with `python3 scripts/make_sample.py`)
+- Load a bundled sample document (the NASA Systems Engineering Handbook) in one click
+  when you have no file to hand
 - Restore uploaded documents for the current browser session
 - Three-step processing status for parsing, chunking, and embeddings
+- Hybrid retrieval: vector search re-ranked by keyword overlap, so exact terms are not lost
 - Streaming AI answers powered by OpenRouter
 - Answers cite exact page numbers from the source documents
 - Click a citation to jump to the referenced location and highlight the matching excerpt
@@ -43,7 +44,7 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 ### Prerequisites
 
 - Docker & Docker Compose
-- OpenRouter API key — [openrouter.ai/keys](https://openrouter.ai/keys)
+- OpenRouter API key from [openrouter.ai/keys](https://openrouter.ai/keys)
 
 ### Run with Docker
 
@@ -53,7 +54,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open [http://localhost](http://localhost).
+Open [http://localhost:8080](http://localhost:8080) (set `HTTP_PORT` to change it).
 
 ### Demo flow
 
@@ -71,7 +72,7 @@ Open [http://localhost](http://localhost).
 ```bash
 cd backend
 python -m venv .venv
-.venv\Scripts\activate   # Windows
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp ../.env.example ../.env  # set OPENROUTER_API_KEY
 uvicorn main:app --reload
@@ -93,9 +94,9 @@ All settings via `.env` (see `.env.example`):
 
 | Variable | Default | Description |
 |---|---|---|
-| `OPENROUTER_API_KEY` | — | Required. Single key for chat and embeddings |
-| `CHAT_MODEL` | — | Required. Chat model id, see [openrouter.ai/models](https://openrouter.ai/models) |
-| `EMBEDDING_MODEL` | — | Required. Embedding model id |
+| `OPENROUTER_API_KEY` | none | Required. Single key for chat and embeddings |
+| `CHAT_MODEL` | none | Required. Chat model id, see [openrouter.ai/models](https://openrouter.ai/models) |
+| `EMBEDDING_MODEL` | none | Required. Embedding model id |
 | `AVAILABLE_MODELS` | `CHAT_MODEL` | Comma-separated ids a client may request |
 | `CHROMA_HOST` | empty | Optional remote ChromaDB host |
 | `CHROMA_PORT` | `8000` | Remote ChromaDB port |
@@ -120,12 +121,25 @@ All endpoints require the `X-Session-ID` header (3-100 alphanumeric/dash/undersc
 
 ## RAG Pipeline
 
-1. **Parse** — extract text with page numbers (pypdf / python-docx)
-2. **Chunk** — split into 1000-char overlapping chunks (LangChain splitter)
-3. **Embed** — vectorize via OpenRouter embedding model
-4. **Store** — vectors in ChromaDB, metadata in SQLite
-5. **Query** — cosine similarity search → top-5 chunks → GPT prompt → SSE stream
-6. **Preview** — render PDF pages or structured DOCX/TXT content with search and citation highlighting
+1. **Parse**: extract text with page numbers (PyMuPDF, with pypdf as a fallback; python-docx for DOCX). Parsing runs in a worker thread, so a large upload does not block other requests.
+2. **Chunk**: split into 1000-character chunks with 100 characters of overlap (LangChain splitter).
+3. **Embed**: vectorize with the OpenRouter embedding model. Without an API key, a local hashing embedding keeps the app usable offline.
+4. **Store**: vectors in ChromaDB (one collection per session), metadata in SQLite.
+5. **Retrieve**: cosine search, then re-rank by keyword overlap with the question. Chunks below `MIN_RELEVANCE_SCORE` are dropped, with an adaptive fallback so a vague question still gets the closest passages.
+6. **Answer**: the top 5 chunks go to the chat model with page references, and the answer streams back over SSE.
+7. **Preview**: render PDF pages or structured DOCX/TXT content with search and citation highlighting.
+
+Errors stay on the server: the client gets a short message, the full exception goes to the log. If the embedding API is down after retries, the upload fails with 503 instead of mixing local and remote vectors in one collection.
+
+## Retrieval eval
+
+`backend/evals/retrieval_eval.py` measures recall@k and MRR of the retrieval step on the bundled sample (356 pages) with 8 questions whose answer pages are known (`evals/retrieval_cases.json`). It uses the same processor and vector store as the API.
+
+```bash
+cd backend
+python -m evals.retrieval_eval              # local embeddings, free
+python -m evals.retrieval_eval --remote     # your EMBEDDING_MODEL, paid API calls
+```
 
 ## Testing
 
