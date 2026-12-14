@@ -27,12 +27,15 @@ jobs:
       - name: Lint
         run: |
           pip install ruff
-          ruff check main.py src tests
+          ruff check main.py src tests evals
 
       - name: Run tests
         env:
           OPENROUTER_API_KEY: test-key
         run: pytest tests/ -v --tb=short
+
+      - name: Retrieval eval (local embeddings, no API calls)
+        run: python -m evals.retrieval_eval
 
   frontend:
     name: Frontend lint & build
