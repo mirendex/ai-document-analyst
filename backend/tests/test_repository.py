@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -14,7 +14,7 @@ def make_doc(**kwargs) -> Document:
         "page_count": 5,
         "chunk_count": 10,
         "file_path": "/tmp/report.pdf",
-        "created_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(UTC),
     }
     defaults.update(kwargs)
     return Document(**defaults)
@@ -73,9 +73,9 @@ class TestDocumentRepository:
         assert count == 0
 
     async def test_get_by_session_ordered_by_created_at(self, repo):
-        t1 = datetime(2025, 1, 1, tzinfo=timezone.utc)
-        t2 = datetime(2025, 1, 2, tzinfo=timezone.utc)
-        t3 = datetime(2025, 1, 3, tzinfo=timezone.utc)
+        t1 = datetime(2025, 1, 1, tzinfo=UTC)
+        t2 = datetime(2025, 1, 2, tzinfo=UTC)
+        t3 = datetime(2025, 1, 3, tzinfo=UTC)
         await repo.create(make_doc(id="c3", session_id="ord", created_at=t3))
         await repo.create(make_doc(id="c1", session_id="ord", created_at=t1))
         await repo.create(make_doc(id="c2", session_id="ord", created_at=t2))
