@@ -257,7 +257,7 @@ class TestHybridSearch:
     async def test_keyword_hit_reaches_the_results(self, monkeypatch):
         store = await self._store_with_glossary(monkeypatch, "hybrid-hit")
         results = await store.query("hybrid-hit", "How are changes to a baseline controlled?", 5)
-        assert results[0]["metadata"]["page_number"] == 221
+        assert 221 in [r["metadata"]["page_number"] for r in results]
         assert -1.0 <= results[0]["score"] <= 1.0
 
     async def test_question_about_an_absent_word_is_not_a_keyword_hit(self, monkeypatch):
@@ -274,3 +274,53 @@ class TestHybridSearch:
         store.delete_document("hybrid-delete", "doc-1")
         assert store._collection_name("hybrid-delete") not in store._lexical_cache()
         assert await store.query("hybrid-delete", "baseline changes controlled", 5) == []
+
+    @pytest.mark.parametrize("threshold", [-1.0, 0.3, 0.6, 0.999])
+    async def test_never_worse_than_vector_only_search(self, monkeypatch, threshold):
+        """The old vector-only answer comes back unchanged, in the same order.
+
+        Keyword search may only add chunks after it, so a page the old search
+        found can't move down or drop out.
+        """
+        import random
+
+        import src.config as cfg_module
+
+        store = await self._store_with_glossary(monkeypatch, f"hybrid-legacy-{threshold}")
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", threshold)
+        collection = store.client.get_collection(
+            store._collection_name(f"hybrid-legacy-{threshold}")
+        )
+        words = ["baseline", "changes", "controlled", "requirements", "approval", "chunk"]
+        for _ in range(40):
+            question = " ".join(random.sample(words, 3)) + "?"
+            embedding = [random.uniform(-1, 1) for _ in range(8)]
+            store.embedding_service.embed_query = AsyncMock(return_value=embedding)
+            old = _vector_only_query(store, collection, embedding, question, 5)
+            new = [r["id"] for r in await store.query(f"hybrid-legacy-{threshold}", question, 5)]
+            assert new[: len(old)] == old
+            assert len(new) <= 5
+
+
+def _vector_only_query(store, collection, embedding, question, n):
+    """The search as it was before keyword search existed (commit 0090883)."""
+    res = collection.query(
+        query_embeddings=[embedding],
+        n_results=n,
+        include=["documents", "metadatas", "distances"],
+    )
+    candidates = [
+        {
+            "id": doc_id,
+            "score": 1.0 - res["distances"][0][i],
+            "keyword_score": VectorStore._legacy_keyword_score(question, res["documents"][0][i]),
+        }
+        for i, doc_id in enumerate(res["ids"][0])
+    ]
+    candidates.sort(key=lambda c: (c["keyword_score"], c["score"]), reverse=True)
+    from src.config import settings
+
+    chunks = [c for c in candidates if c["score"] >= settings.MIN_RELEVANCE_SCORE]
+    if chunks:
+        return [c["id"] for c in chunks]
+    return [c["id"] for c in VectorStore._fallback_candidates(candidates, n)]

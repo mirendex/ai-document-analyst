@@ -2,6 +2,7 @@ import hashlib
 import logging
 import math
 import os
+import re
 from collections import OrderedDict
 
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "FALSE")
@@ -19,6 +20,8 @@ from src.services.lexical import Bm25Index, tokenize
 
 logger = logging.getLogger(__name__)
 
+# Tokens as the original vector-only search split them.
+_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 # Reciprocal rank fusion constant; 60 is the value from the original paper.
 _RRF_K = 60
 # Keyword indexes kept in memory, one per recently searched session.
@@ -117,11 +120,14 @@ class VectorStore:
         query_text: str,
         n_results: int = 5,
     ) -> list[dict]:
-        """Hybrid search: vector and BM25 keyword rankings fused by reciprocal rank.
+        """Hybrid search: vector search first, BM25 keyword search as backup.
 
         Vector search alone misses short definitions inside long mixed chunks
-        (glossaries, tables); keyword search alone misses paraphrases. Each brings
-        SEARCH_CANDIDATES candidates and a chunk ranked high by either one wins.
+        (glossaries, tables). Each search brings SEARCH_CANDIDATES candidates.
+        With real embeddings the original vector-only answer is kept as is and
+        keyword hits only fill the slots it leaves empty; with local hash
+        embeddings the two rankings are fused by reciprocal rank, since those
+        vectors carry little meaning.
         """
         collection_name = self._collection_name(session_id)
 
@@ -136,16 +142,29 @@ class VectorStore:
         def _search():
             total = collection.count()
             if not total:
-                return None, []
+                return None, None, []
             vector = collection.query(
                 query_embeddings=[query_embedding],
                 n_results=min(pool, total),
                 include=["documents", "metadatas", "distances"],
             )
-            return vector, self._lexical_candidates(collection_name, collection, total, query_text, pool)
+            # The original search asked the index for exactly n results; asking
+            # for more can return a slightly different top n, so ask the same way.
+            exact = None
+            if self.embedding_service.uses_remote_embeddings:
+                exact = collection.query(
+                    query_embeddings=[query_embedding],
+                    n_results=min(n_results, total),
+                    include=["documents", "metadatas", "distances"],
+                )
+            return (
+                vector,
+                exact,
+                self._lexical_candidates(collection_name, collection, total, query_text, pool),
+            )
 
         try:
-            results, lexical = await anyio.to_thread.run_sync(_search)
+            results, exact, lexical = await anyio.to_thread.run_sync(_search)
         except Exception as exc:
             if self._is_dimension_mismatch(exc):
                 raise EmbeddingDimensionMismatchError(
@@ -205,36 +224,57 @@ class VectorStore:
         if not self.embedding_service.uses_remote_embeddings:
             return [self._to_public_chunk(candidate) for candidate in ranked[:n_results]]
 
-        chunks = [
-            self._to_public_chunk(candidate)
-            for candidate in ranked
-            if candidate["score"] >= settings.MIN_RELEVANCE_SCORE
-            or (
-                candidate["keyword_rank"] is not None
-                and candidate["keyword_rank"] <= n_results
-                and candidate["coverage"] >= settings.KEYWORD_MIN_COVERAGE
-            )
-        ][:n_results]
-
-        if chunks:
-            return chunks
-
-        by_keyword = sorted(
-            candidates.values(),
-            key=lambda item: (item["keyword_score"], item["score"]),
-            reverse=True,
+        # With real embeddings the original vector search decides: its answer
+        # (top n by vector, reordered by keyword overlap, cut by the relevance
+        # threshold or the fallback) is kept unchanged and in the same order.
+        # Keyword hits only take the slots it leaves empty, so a page the vector
+        # search found never moves down or drops out.
+        vector_top = [
+            {
+                "id": doc_id,
+                "text": exact["documents"][0][i],
+                "metadata": exact["metadatas"][0][i],
+                "score": 1.0 - (exact["distances"][0][i] if exact["distances"] else 1.0),
+                "keyword_score": self._keyword_score(query_tokens, exact["documents"][0][i]),
+                "legacy_keyword_score": self._legacy_keyword_score(
+                    query_text, exact["documents"][0][i]
+                ),
+            }
+            for i, doc_id in enumerate(exact["ids"][0])
+        ]
+        vector_top.sort(
+            key=lambda item: (item["legacy_keyword_score"], item["score"]), reverse=True
         )
-        fallback_candidates = self._fallback_candidates(by_keyword, n_results)
-        if fallback_candidates:
-            logger.info(
-                "No chunks reached relevance threshold %.2f for query %r; using %d fallback chunk(s)",
-                settings.MIN_RELEVANCE_SCORE,
-                query_text,
-                len(fallback_candidates),
-            )
-            return [self._to_public_chunk(candidate) for candidate in fallback_candidates]
+        base = [c for c in vector_top if c["score"] >= settings.MIN_RELEVANCE_SCORE]
+        if not base:
+            base = self._fallback_candidates(vector_top, n_results)
+            if base:
+                logger.info(
+                    "No chunks reached relevance threshold %.2f for query %r; using %d fallback chunk(s)",
+                    settings.MIN_RELEVANCE_SCORE,
+                    query_text,
+                    len(base),
+                )
+        taken = {c["id"] for c in base}
+        rescue = sorted(
+            (
+                c
+                for c in candidates.values()
+                if c["id"] not in taken
+                and c["keyword_rank"] is not None
+                and c["keyword_rank"] <= n_results
+                and c["coverage"] >= settings.KEYWORD_MIN_COVERAGE
+            ),
+            key=lambda item: item["keyword_rank"],
+        )
+        return [self._to_public_chunk(c) for c in (base + rescue)[:n_results]]
 
-        return []
+    @staticmethod
+    def _legacy_keyword_score(query_text: str, text: str) -> int:
+        """Keyword overlap exactly as the original vector-only search counted it."""
+        query_tokens = {token for token in _TOKEN_RE.findall(query_text.lower()) if len(token) > 2}
+        text_lower = text.lower()
+        return sum(1 for token in query_tokens if token in text_lower)
 
     @staticmethod
     def _fused_score(candidate: dict) -> float:
