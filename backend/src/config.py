@@ -36,6 +36,11 @@ class Settings(BaseSettings):
 
     MAX_CHUNKS_FOR_CONTEXT: int = 5
     MIN_RELEVANCE_SCORE: float = 0.7
+    # Hybrid search: how many candidates each of vector and keyword search
+    # brings before the two rankings are fused, and how much of a question's
+    # rare words a keyword-only hit must contain to be passed to the model.
+    SEARCH_CANDIDATES: int = 20
+    KEYWORD_MIN_COVERAGE: float = 0.6
     CHUNK_SIZE: int = 1000
     CHUNK_OVERLAP: int = 100
     BACKEND_URL: str = "http://localhost:8000"

@@ -21,7 +21,7 @@ Chat with your documents using AI. Upload PDFs (scanned ones too), DOCX, and TXT
   instead of being indexed as nothing
 - Restore uploaded documents for the current browser session
 - Three-step processing status for parsing, chunking, and embeddings
-- Hybrid retrieval: vector search re-ranked by keyword overlap, so exact terms are not lost
+- Hybrid retrieval: vector search and BM25 keyword search fused by reciprocal rank, so a short definition in a long glossary page is not lost
 - Streaming AI answers powered by OpenRouter
 - Answers cite exact page numbers from the source documents
 - Click a citation to jump to the referenced location and highlight the matching excerpt
@@ -110,6 +110,8 @@ All settings via `.env` (see `.env.example`):
 | `MAX_FILE_SIZE_MB` | `50` | Max upload size per file |
 | `MAX_FILES_PER_SESSION` | `15` | Max documents per session |
 | `MIN_RELEVANCE_SCORE` | `0.7` | Cosine similarity threshold |
+| `SEARCH_CANDIDATES` | `20` | Candidates from each of vector and keyword search before fusion |
+| `KEYWORD_MIN_COVERAGE` | `0.6` | Share of the question's rare words a keyword-only hit must contain to reach the model |
 | `OCR_ENABLED` | `true` | Recognize text on scanned PDF pages |
 | `OCR_LANGUAGES` | `eng` | Tesseract languages, e.g. `eng+rus` (install `tesseract-ocr-rus` in the image) |
 | `OCR_DPI` | `200` | Resolution pages are rendered at for OCR |
@@ -136,7 +138,7 @@ All endpoints require the `X-Session-ID` header (3-100 alphanumeric/dash/undersc
 2. **Chunk**: split into 1000-character chunks with 100 characters of overlap (LangChain splitter).
 3. **Embed**: vectorize with the OpenRouter embedding model. Without an API key, a local hashing embedding keeps the app usable offline.
 4. **Store**: vectors in ChromaDB (one collection per session), metadata in SQLite.
-5. **Retrieve**: cosine search, then re-rank by keyword overlap with the question. Chunks below `MIN_RELEVANCE_SCORE` are dropped, with an adaptive fallback so a vague question still gets the closest passages.
+5. **Retrieve**: cosine search and BM25 over all chunks of the session (index built in memory, rebuilt when documents change), each giving `SEARCH_CANDIDATES` candidates, fused by reciprocal rank. A chunk reaches the model if its cosine score passes `MIN_RELEVANCE_SCORE` or it is a top keyword hit containing most of the question's rare words. An adaptive fallback keeps a vague question from getting nothing.
 6. **Answer**: the top 5 chunks go to the chat model with page references, and the answer streams back over SSE.
 7. **Preview**: render PDF pages or structured DOCX/TXT content with search and citation highlighting.
 

@@ -227,3 +227,50 @@ class TestVectorStoreDelete:
         results = await store.query("batching-session", "test", n_results=10)
 
         assert len(results) == 10
+
+
+@pytest.mark.asyncio
+class TestHybridSearch:
+    """Keyword search finds what random (here: useless) vectors cannot."""
+
+    @staticmethod
+    async def _store_with_glossary(monkeypatch, session_id: str):
+        import src.config as cfg_module
+
+        # No vector hit passes this, so whatever comes back came from keywords.
+        monkeypatch.setattr(cfg_module.settings, "MIN_RELEVANCE_SCORE", 0.999)
+        store, svc = make_vector_store()
+        svc.uses_remote_embeddings = True
+        chunks = make_chunks(40)
+        chunks.append(
+            TextChunk(
+                text="Baseline: an agreed-to set of requirements that will have changes "
+                "controlled through a formal approval process.",
+                page_number=221,
+                filename="handbook.pdf",
+                chunk_index=40,
+            )
+        )
+        await store.add_chunks(session_id, "doc-1", chunks)
+        return store
+
+    async def test_keyword_hit_reaches_the_results(self, monkeypatch):
+        store = await self._store_with_glossary(monkeypatch, "hybrid-hit")
+        results = await store.query("hybrid-hit", "How are changes to a baseline controlled?", 5)
+        assert results[0]["metadata"]["page_number"] == 221
+        assert -1.0 <= results[0]["score"] <= 1.0
+
+    async def test_question_about_an_absent_word_is_not_a_keyword_hit(self, monkeypatch):
+        store = await self._store_with_glossary(monkeypatch, "hybrid-miss")
+        # Switch the fallback off to see what passes the gates on its own.
+        monkeypatch.setattr(VectorStore, "_fallback_candidates", staticmethod(lambda c, n: []))
+        # "baseline" alone is too little of this question to count as an answer.
+        assert await store.query("hybrid-miss", "What is the baseline salary in Australia?", 5) == []
+        assert await store.query("hybrid-miss", "How are baselines controlled?", 5)
+
+    async def test_deleted_document_leaves_keyword_index(self, monkeypatch):
+        store = await self._store_with_glossary(monkeypatch, "hybrid-delete")
+        await store.query("hybrid-delete", "baseline changes controlled", 5)
+        store.delete_document("hybrid-delete", "doc-1")
+        assert store._collection_name("hybrid-delete") not in store._lexical_cache()
+        assert await store.query("hybrid-delete", "baseline changes controlled", 5) == []

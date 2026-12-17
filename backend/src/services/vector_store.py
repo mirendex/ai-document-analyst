@@ -1,7 +1,8 @@
 import hashlib
 import logging
+import math
 import os
-import re
+from collections import OrderedDict
 
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "FALSE")
 os.environ.setdefault("CHROMA_OTEL_GRANULARITY", "none")
@@ -14,9 +15,14 @@ from chromadb.telemetry.product import posthog as chroma_posthog
 from src.config import settings
 from src.services.document_processor import TextChunk
 from src.services.embedding_service import EmbeddingService
+from src.services.lexical import Bm25Index, tokenize
 
 logger = logging.getLogger(__name__)
-_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
+
+# Reciprocal rank fusion constant; 60 is the value from the original paper.
+_RRF_K = 60
+# Keyword indexes kept in memory, one per recently searched session.
+_LEXICAL_CACHE_SIZE = 16
 
 chroma_posthog.posthog.disabled = True
 chroma_posthog.posthog.capture = lambda *args, **kwargs: None
@@ -92,6 +98,7 @@ class VectorStore:
             # Chroma's client is synchronous; keep it off the event loop.
             await anyio.to_thread.run_sync(_add_all)
         except Exception as exc:
+            self._forget_lexical(collection_name)
             if not self._is_dimension_mismatch(exc):
                 raise
             # Do not drop the collection: it holds the other documents of this
@@ -102,6 +109,7 @@ class VectorStore:
             raise EmbeddingDimensionMismatchError(
                 "This session was indexed with a different embedding model"
             ) from exc
+        self._forget_lexical(collection_name)
 
     async def query(
         self,
@@ -109,6 +117,12 @@ class VectorStore:
         query_text: str,
         n_results: int = 5,
     ) -> list[dict]:
+        """Hybrid search: vector and BM25 keyword rankings fused by reciprocal rank.
+
+        Vector search alone misses short definitions inside long mixed chunks
+        (glossaries, tables); keyword search alone misses paraphrases. Each brings
+        SEARCH_CANDIDATES candidates and a chunk ranked high by either one wins.
+        """
         collection_name = self._collection_name(session_id)
 
         try:
@@ -117,16 +131,21 @@ class VectorStore:
             return []
 
         query_embedding = await self.embedding_service.embed_query(query_text)
+        pool = max(settings.SEARCH_CANDIDATES, n_results)
 
-        def _query():
-            return collection.query(
+        def _search():
+            total = collection.count()
+            if not total:
+                return None, []
+            vector = collection.query(
                 query_embeddings=[query_embedding],
-                n_results=n_results,
+                n_results=min(pool, total),
                 include=["documents", "metadatas", "distances"],
             )
+            return vector, self._lexical_candidates(collection_name, collection, total, query_text, pool)
 
         try:
-            results = await anyio.to_thread.run_sync(_query)
+            results, lexical = await anyio.to_thread.run_sync(_search)
         except Exception as exc:
             if self._is_dimension_mismatch(exc):
                 raise EmbeddingDimensionMismatchError(
@@ -134,43 +153,78 @@ class VectorStore:
                 ) from exc
             raise
 
-        if not results["ids"] or not results["ids"][0]:
+        if not results or not results["ids"] or not results["ids"][0]:
             return []
 
-        candidates = []
-        for i, doc_id in enumerate(results["ids"][0]):
-            distance = results["distances"][0][i] if results["distances"] else 1.0
-            score = 1.0 - distance
-            text = results["documents"][0][i]
-            metadata = results["metadatas"][0][i]
-            candidates.append(
-                {
-                    "id": doc_id,
-                    "text": text,
-                    "metadata": metadata,
-                    "score": score,
-                    "keyword_score": self._keyword_score(query_text, text),
-                }
-            )
+        query_tokens = set(tokenize(query_text))
+        candidates: dict[str, dict] = {}
+        for rank, doc_id in enumerate(results["ids"][0], 1):
+            distance = results["distances"][0][rank - 1] if results["distances"] else 1.0
+            text = results["documents"][0][rank - 1]
+            candidates[doc_id] = {
+                "id": doc_id,
+                "text": text,
+                "metadata": results["metadatas"][0][rank - 1],
+                "score": 1.0 - distance,
+                "vector_rank": rank,
+                "keyword_rank": None,
+                "coverage": 0.0,
+                "keyword_score": self._keyword_score(query_tokens, text),
+            }
 
-        candidates.sort(
-            key=lambda item: (item["keyword_score"], item["score"]),
-            reverse=True,
-        )
+        keyword_only = []
+        for rank, hit in enumerate(lexical, 1):
+            candidate = candidates.get(hit["id"])
+            if candidate is None:
+                candidate = {
+                    "id": hit["id"],
+                    "text": hit["text"],
+                    "metadata": hit["metadata"],
+                    "score": None,
+                    "vector_rank": None,
+                    "keyword_score": self._keyword_score(query_tokens, hit["text"]),
+                }
+                candidates[hit["id"]] = candidate
+                keyword_only.append(candidate)
+            candidate["keyword_rank"] = rank
+            candidate["coverage"] = hit["coverage"]
+
+        if keyword_only:
+            # Score keyword-only hits by the same cosine similarity, so the
+            # score shown with a source means one thing whichever search found it.
+            ids = [candidate["id"] for candidate in keyword_only]
+            stored = await anyio.to_thread.run_sync(
+                lambda: collection.get(ids=ids, include=["embeddings"])
+            )
+            by_id = dict(zip(stored["ids"], stored["embeddings"], strict=True))
+            for candidate in keyword_only:
+                candidate["score"] = self._cosine(query_embedding, by_id[candidate["id"]])
+
+        ranked = sorted(candidates.values(), key=self._fused_score, reverse=True)
 
         if not self.embedding_service.uses_remote_embeddings:
-            return [self._to_public_chunk(candidate) for candidate in candidates[:n_results]]
+            return [self._to_public_chunk(candidate) for candidate in ranked[:n_results]]
 
         chunks = [
             self._to_public_chunk(candidate)
-            for candidate in candidates
+            for candidate in ranked
             if candidate["score"] >= settings.MIN_RELEVANCE_SCORE
-        ]
+            or (
+                candidate["keyword_rank"] is not None
+                and candidate["keyword_rank"] <= n_results
+                and candidate["coverage"] >= settings.KEYWORD_MIN_COVERAGE
+            )
+        ][:n_results]
 
         if chunks:
             return chunks
 
-        fallback_candidates = self._fallback_candidates(candidates, n_results)
+        by_keyword = sorted(
+            candidates.values(),
+            key=lambda item: (item["keyword_score"], item["score"]),
+            reverse=True,
+        )
+        fallback_candidates = self._fallback_candidates(by_keyword, n_results)
         if fallback_candidates:
             logger.info(
                 "No chunks reached relevance threshold %.2f for query %r; using %d fallback chunk(s)",
@@ -181,6 +235,56 @@ class VectorStore:
             return [self._to_public_chunk(candidate) for candidate in fallback_candidates]
 
         return []
+
+    @staticmethod
+    def _fused_score(candidate: dict) -> float:
+        return sum(
+            1 / (_RRF_K + rank)
+            for rank in (candidate["vector_rank"], candidate["keyword_rank"])
+            if rank is not None
+        )
+
+    @staticmethod
+    def _cosine(a: list[float], b) -> float:
+        dot = sum(x * y for x, y in zip(a, b, strict=True))
+        norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(float(y) * float(y) for y in b))
+        return dot / norm if norm else 0.0
+
+    def _lexical_cache(self) -> OrderedDict:
+        # Not set in __init__ only: tests build stores with __new__.
+        cache = self.__dict__.get("_lexical")
+        if cache is None:
+            cache = self.__dict__["_lexical"] = OrderedDict()
+        return cache
+
+    def _forget_lexical(self, collection_name: str) -> None:
+        self._lexical_cache().pop(collection_name, None)
+
+    def _lexical_candidates(
+        self, collection_name: str, collection, total: int, query_text: str, top_k: int
+    ) -> list[dict]:
+        """BM25 over every chunk of the session; the index is built once per change."""
+        cache = self._lexical_cache()
+        entry = cache.get(collection_name)
+        if entry is None or entry[0] != total:
+            stored = collection.get(include=["documents", "metadatas"])
+            entry = (
+                total,
+                stored["ids"],
+                stored["documents"],
+                stored["metadatas"],
+                Bm25Index(stored["documents"]),
+            )
+            cache[collection_name] = entry
+        cache.move_to_end(collection_name)
+        while len(cache) > _LEXICAL_CACHE_SIZE:
+            cache.popitem(last=False)
+
+        _, ids, documents, metadatas, index = entry
+        return [
+            {"id": ids[i], "text": documents[i], "metadata": metadatas[i], "coverage": coverage}
+            for i, _score, coverage in index.search(query_text, top_k)
+        ]
 
     @staticmethod
     def _to_public_chunk(candidate: dict) -> dict:
@@ -198,12 +302,11 @@ class VectorStore:
         )
 
     @staticmethod
-    def _keyword_score(query_text: str, text: str) -> int:
-        query_tokens = {token for token in _TOKEN_RE.findall(query_text.lower()) if len(token) > 2}
+    def _keyword_score(query_tokens: set[str], text: str) -> int:
+        """How many of the question's words the chunk contains."""
         if not query_tokens:
             return 0
-        text_lower = text.lower()
-        return sum(1 for token in query_tokens if token in text_lower)
+        return len(query_tokens & set(tokenize(text)))
 
     @staticmethod
     def _fallback_candidates(candidates: list[dict], n_results: int) -> list[dict]:
@@ -233,6 +336,7 @@ class VectorStore:
         try:
             collection = self.client.get_collection(name=collection_name)
             collection.delete(where={"doc_id": doc_id})
+            self._forget_lexical(collection_name)
         except Exception:
             logger.warning(
                 "Failed to delete vectors for doc_id=%s in collection=%s",
@@ -244,6 +348,7 @@ class VectorStore:
     def delete_session(self, session_id: str) -> None:
         collection_name = self._collection_name(session_id)
         try:
+            self._forget_lexical(collection_name)
             self.client.delete_collection(name=collection_name)
         except Exception:
             logger.warning(
