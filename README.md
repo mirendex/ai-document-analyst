@@ -1,6 +1,6 @@
 # AI Document Analyst
 
-Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questions in natural language, and inspect highlighted source passages in a searchable preview pane.
+Chat with your documents using AI. Upload PDFs (scanned ones too), DOCX, and TXT files, ask questions in natural language, and inspect highlighted source passages in a searchable preview pane.
 
 ## Screenshots
 
@@ -14,8 +14,11 @@ Chat with your documents using AI. Upload PDFs, DOCX, and TXT files, ask questio
 ## Features
 
 - Upload up to 15 documents (PDF, DOCX, TXT, max 50 MB each), configurable via `MAX_FILES_PER_SESSION` and `MAX_FILE_SIZE_MB`
-- Load a bundled sample document (the NASA Systems Engineering Handbook) in one click
-  when you have no file to hand
+- Load a bundled sample document (chapters 1-2 of the NASA Systems Engineering Handbook)
+  in one click when you have no file to hand
+- Scanned PDFs work too: pages with no text layer go through OCR (Tesseract)
+- An empty file or a document with no readable text is rejected with a clear message
+  instead of being indexed as nothing
 - Restore uploaded documents for the current browser session
 - Three-step processing status for parsing, chunking, and embeddings
 - Hybrid retrieval: vector search re-ranked by keyword overlap, so exact terms are not lost
@@ -78,6 +81,10 @@ cp ../.env.example ../.env  # set OPENROUTER_API_KEY
 uvicorn main:app --reload
 ```
 
+OCR of scanned PDFs needs Tesseract on the machine (`apt install tesseract-ocr` or
+`brew install tesseract`). Without it everything else works and scans are reported as
+having no text. The Docker image installs it.
+
 **Frontend**
 
 ```bash
@@ -103,6 +110,10 @@ All settings via `.env` (see `.env.example`):
 | `MAX_FILE_SIZE_MB` | `50` | Max upload size per file |
 | `MAX_FILES_PER_SESSION` | `15` | Max documents per session |
 | `MIN_RELEVANCE_SCORE` | `0.7` | Cosine similarity threshold |
+| `OCR_ENABLED` | `true` | Recognize text on scanned PDF pages |
+| `OCR_LANGUAGES` | `eng` | Tesseract languages, e.g. `eng+rus` (install `tesseract-ocr-rus` in the image) |
+| `OCR_DPI` | `200` | Resolution pages are rendered at for OCR |
+| `OCR_MAX_PAGES` | `50` | Max scanned pages per file; a longer full scan is rejected with a message |
 
 ## API
 
@@ -121,7 +132,7 @@ All endpoints require the `X-Session-ID` header (3-100 alphanumeric/dash/undersc
 
 ## RAG Pipeline
 
-1. **Parse**: extract text with page numbers (PyMuPDF, with pypdf as a fallback; python-docx for DOCX). Parsing runs in a worker thread, so a large upload does not block other requests.
+1. **Parse**: extract text with page numbers (PyMuPDF, with pypdf as a fallback; python-docx for DOCX). Pages that hold only an image (a scan or a photo) go through Tesseract OCR, and the recognized text is cached so the preview does not run OCR again. Parsing runs in a worker thread, so a large upload does not block other requests.
 2. **Chunk**: split into 1000-character chunks with 100 characters of overlap (LangChain splitter).
 3. **Embed**: vectorize with the OpenRouter embedding model. Without an API key, a local hashing embedding keeps the app usable offline.
 4. **Store**: vectors in ChromaDB (one collection per session), metadata in SQLite.
@@ -131,14 +142,19 @@ All endpoints require the `X-Session-ID` header (3-100 alphanumeric/dash/undersc
 
 Errors stay on the server: the client gets a short message, the full exception goes to the log. If the embedding API is down after retries, the upload fails with 503 instead of mixing local and remote vectors in one collection.
 
-## Retrieval eval
+## Evals
 
-`backend/evals/retrieval_eval.py` measures recall@k and MRR of the retrieval step on the bundled sample (356 pages) with 8 questions whose answer pages are known (`evals/retrieval_cases.json`). It uses the same processor and vector store as the API.
+Both evals run on the full NASA Systems Engineering Handbook (`frontend/public/samples/sample.pdf`, 356 pages) through the same processor, vector store and chat service as the API.
+
+**Retrieval** (`evals/retrieval_eval.py`): recall@k and MRR for 8 questions whose answer pages are known (`evals/retrieval_cases.json`).
+
+**Answers** (`evals/answer_eval.py`): 16 questions, half answered in the handbook and half not (`evals/answer_cases.json`). The unanswerable ones are mostly close to the topic (Apollo 11 cost, Artemis II launch date, NASA headcount), so the model is tempted to answer from its own knowledge. The prompt tells it to reply "I couldn't find this information in the provided documents." The eval counts how often it does that when it should, how often it still answers when the handbook has the answer, and how often it cites the expected page.
 
 ```bash
 cd backend
-python -m evals.retrieval_eval              # local embeddings, free
+python -m evals.retrieval_eval              # local embeddings, free (runs in CI)
 python -m evals.retrieval_eval --remote     # your EMBEDDING_MODEL, paid API calls
+python -m evals.answer_eval                 # CHAT_MODEL + EMBEDDING_MODEL, a few cents
 ```
 
 ## Testing
@@ -147,7 +163,7 @@ python -m evals.retrieval_eval --remote     # your EMBEDDING_MODEL, paid API cal
 # Backend (pytest + ruff)
 cd backend
 pytest tests/ -v
-ruff check main.py src tests
+ruff check main.py src tests evals
 
 # Frontend (Vitest + Testing Library, ESLint, production build)
 cd frontend
