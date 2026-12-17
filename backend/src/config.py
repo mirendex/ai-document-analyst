@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     MAX_FILE_SIZE_MB: int = 50
     MAX_FILES_PER_SESSION: int = 15
 
+    # Text recognition for scanned PDF pages (pages with an image and no text
+    # layer). Needs Tesseract on the host: the Docker image installs it with
+    # English. For more languages install e.g. tesseract-ocr-rus and set
+    # OCR_LANGUAGES=eng+rus.
+    OCR_ENABLED: bool = True
+    OCR_LANGUAGES: str = "eng"
+    OCR_DPI: int = 200
+    OCR_MAX_PAGES: int = 50
+
     MAX_CHUNKS_FOR_CONTEXT: int = 5
     MIN_RELEVANCE_SCORE: float = 0.7
     CHUNK_SIZE: int = 1000

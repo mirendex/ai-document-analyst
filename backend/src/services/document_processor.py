@@ -1,4 +1,6 @@
+import functools
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +12,61 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from src.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+class OcrLimitError(ValueError):
+    """A scanned PDF has more pages without text than OCR is allowed to read."""
+
+
+@functools.cache
+def _tessdata() -> str | None:
+    """Tesseract's language data folder, or None when Tesseract is not installed."""
+    try:
+        return fitz.get_tessdata()
+    except Exception:
+        logger.warning("Tesseract not found, scanned PDF pages will not be recognized")
+        return None
+
+
+@functools.lru_cache(maxsize=8)
+def _recognize_pages(
+    file_path: str,
+    _mtime_ns: int,
+    _size: int,
+    indexes: tuple[int, ...],
+    language: str,
+    dpi: int,
+) -> tuple[str, ...]:
+    """Run OCR on the given 0-based pages.
+
+    Upload and preview both parse the same file, so the result is cached by path,
+    modification time and size: the preview does not recognize the scan again.
+    """
+    tessdata = _tessdata()
+    texts: list[str] = []
+    with fitz.open(file_path) as doc:
+        for index in indexes:
+            page = doc.load_page(index)
+            try:
+                textpage = page.get_textpage_ocr(
+                    language=language, dpi=dpi, full=True, tessdata=tessdata
+                )
+                texts.append(page.get_text("text", textpage=textpage) or "")
+            except Exception:
+                logger.warning(
+                    "OCR failed on a page",
+                    extra={"pdf_page_number": index + 1},
+                    exc_info=True,
+                )
+                texts.append("")
+    return tuple(texts)
+
+
+def _has_images(page) -> bool:
+    try:
+        return bool(page.get_image_info())
+    except Exception:
+        return False
 
 
 @dataclass
@@ -119,6 +176,8 @@ class DocumentProcessor:
     def _parse_pdf(self, file_path: str, filename: str) -> list[PageContent]:
         try:
             return self._parse_pdf_with_fitz(file_path, filename)
+        except OcrLimitError:
+            raise
         except Exception:
             logger.warning(
                 "PyMuPDF primary extraction failed, falling back to pypdf",
@@ -129,6 +188,8 @@ class DocumentProcessor:
 
     def _parse_pdf_with_fitz(self, file_path: str, filename: str) -> list[PageContent]:
         pages: list[PageContent] = []
+        # Pages with no text layer but with an image: scans and photos of paper.
+        scanned: list[int] = []
         with fitz.open(file_path) as doc:
             for i, page in enumerate(doc):
                 text = page.get_text("text") or ""
@@ -136,7 +197,62 @@ class DocumentProcessor:
                     pages.append(
                         PageContent(text=text, page_number=i + 1, filename=filename)
                     )
+                elif _has_images(page):
+                    scanned.append(i)
+        if scanned:
+            pages.extend(
+                self._ocr_pages(file_path, filename, scanned, has_text_layer=bool(pages))
+            )
+            pages.sort(key=lambda p: p.page_number)
         return pages
+
+    def _ocr_pages(
+        self,
+        file_path: str,
+        filename: str,
+        indexes: list[int],
+        has_text_layer: bool,
+    ) -> list[PageContent]:
+        if not settings.OCR_ENABLED or _tessdata() is None:
+            return []
+
+        limit = settings.OCR_MAX_PAGES
+        if len(indexes) > limit:
+            if not has_text_layer:
+                raise OcrLimitError(
+                    f"it is a scan of {len(indexes)} pages, and text recognition is limited "
+                    f"to {limit} pages per file. Split it into smaller files or upload "
+                    "a PDF with selectable text"
+                )
+            # A text PDF with many image-only pages (diagrams, covers): read what
+            # the limit allows instead of rejecting the whole document.
+            logger.warning(
+                "OCR limited to %d of %d image-only pages",
+                limit,
+                len(indexes),
+                extra={"document_name": filename},
+            )
+            indexes = indexes[:limit]
+
+        stat = os.stat(file_path)
+        try:
+            texts = _recognize_pages(
+                file_path,
+                stat.st_mtime_ns,
+                stat.st_size,
+                tuple(indexes),
+                settings.OCR_LANGUAGES,
+                settings.OCR_DPI,
+            )
+        except Exception:
+            logger.warning("OCR failed", extra={"document_name": filename}, exc_info=True)
+            return []
+
+        return [
+            PageContent(text=text, page_number=index + 1, filename=filename)
+            for index, text in zip(indexes, texts, strict=True)
+            if text.strip()
+        ]
 
     def _parse_pdf_with_pypdf(self, file_path: str, filename: str) -> list[PageContent]:
         pages: list[PageContent] = []

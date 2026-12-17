@@ -79,16 +79,25 @@ class TestUpload:
         assert resp.status_code == 200
         assert len(resp.json()) == 2
 
-    async def test_upload_empty_file_returns_zero_counts(self, client):
+    async def test_upload_zero_bytes_returns_400(self, client):
         resp = await client.post(
             "/upload",
-            files=[("files", ("empty.txt", io.BytesIO(b"   "), "text/plain"))],
+            files=[("files", ("empty.pdf", io.BytesIO(b""), "application/pdf"))],
             headers=HEADERS,
         )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data[0]["page_count"] == 0
-        assert data[0]["chunk_count"] == 0
+        assert resp.status_code == 400
+        assert "empty" in resp.json()["detail"]
+
+    async def test_upload_without_text_returns_422_and_no_record(self, client):
+        resp = await client.post(
+            "/upload",
+            files=[("files", ("blank.txt", io.BytesIO(b"   "), "text/plain"))],
+            headers=HEADERS,
+        )
+        assert resp.status_code == 422
+        assert "no text found" in resp.json()["detail"]
+        listed = await client.get("/documents", headers=HEADERS)
+        assert listed.json() == []
 
     async def test_upload_exceeds_session_limit(self, client, monkeypatch):
         from src.config import settings

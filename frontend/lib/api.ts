@@ -22,7 +22,21 @@ export function getSessionHeaders(): Record<string, string> {
 
 export async function uploadFiles(files: File[]): Promise<Document[]> {
   const form = new FormData();
-  for (const file of files) form.append("files", file);
+  for (const file of files) {
+    // Android Chrome can hand over files from Google Drive or messengers as
+    // lazy references that end up empty. Read the bytes now so an unreadable
+    // or empty file fails here with a clear message instead of reaching the server.
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await file.arrayBuffer();
+    } catch {
+      throw new Error(`Could not read ${file.name}. Save it to the device first and try again.`);
+    }
+    if (bytes.byteLength === 0) {
+      throw new Error(`${file.name} is empty. Save it to the device first and try again.`);
+    }
+    form.append("files", new File([bytes], file.name, { type: file.type }));
+  }
   const res = await fetch(`${BACKEND_URL}/upload`, {
     method: "POST",
     headers: headers(),

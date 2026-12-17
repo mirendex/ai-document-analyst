@@ -67,6 +67,15 @@ async def upload_files(
                 status_code=400,
                 detail=f"File too large. Maximum: {settings.MAX_FILE_SIZE_MB}MB",
             )
+        if not content:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{safe_filename} arrived empty (0 bytes). On a phone, save the file "
+                    "to the device first (not straight from Google Drive or a messenger) "
+                    "and try again."
+                ),
+            )
         await anyio.Path(file_path).write_bytes(content)
 
         try:
@@ -77,6 +86,11 @@ async def upload_files(
                 processor.count_pages, file_path, safe_filename
             )
             chunks = await anyio.to_thread.run_sync(processor.chunk, pages)
+            if not chunks:
+                raise ValueError(
+                    "no text found. If it is a scan or a photo, the text could not be "
+                    "recognized; upload a clearer scan, a PDF with selectable text, DOCX or TXT"
+                )
             await vector_store.add_chunks(session_id, doc_id, chunks)
 
             doc = Document(

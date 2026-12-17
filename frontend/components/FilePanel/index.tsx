@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
 
+// A 15-page excerpt (chapters 1-2) of the handbook: it indexes in seconds,
+// while the full 356-page sample.pdf stays for backend/evals/retrieval_eval.py.
 const SAMPLE_FILE = {
-  path: "/samples/sample.pdf",
-  name: "sample.pdf",
+  path: "/samples/sample-short.pdf",
+  name: "nasa-se-handbook-ch1-2.pdf",
   type: "application/pdf",
 };
 
@@ -206,7 +208,13 @@ export function FilePanel({ className }: FilePanelProps) {
           multiple
           accept=".pdf,.docx,.txt"
           className="hidden"
-          onChange={(e) => handleFiles(e.target.files)}
+          onChange={(e) => {
+            // Copy the list before resetting the input: on some mobile browsers the
+            // FileList is live and empties once the input is cleared.
+            const picked = e.target.files ? Array.from(e.target.files) : null;
+            e.target.value = "";
+            void handleFiles(picked);
+          }}
         />
 
         {isUploading && stageIndex !== null && (
