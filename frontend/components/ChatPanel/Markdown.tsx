@@ -17,6 +17,9 @@ export function Markdown({ content }: MarkdownProps) {
         code: ({ children }) => (
           <code className="rounded bg-zinc-200 px-1 py-0.5 text-xs">{children}</code>
         ),
+        // An uploaded document can make the model print an image link, and the
+        // browser would send a request to that address on its own.
+        img: () => null,
         a: ({ children, href }) => (
           <a href={href} target="_blank" rel="noreferrer" className="underline">
             {children}

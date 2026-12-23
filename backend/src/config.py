@@ -25,6 +25,19 @@ class Settings(BaseSettings):
     MAX_FILE_SIZE_MB: int = 50
     MAX_FILES_PER_SESSION: int = 15
 
+    # Uploaded files are read in a child process with these limits.
+    PARSE_TIMEOUT_SECONDS: int = 240
+    PARSE_MEMORY_MB: int = 1024
+    PARSE_CONCURRENCY: int = 2
+    MAX_CHUNKS_PER_FILE: int = 10000
+
+    # Limits for the whole deployment, all visitors together. 0 turns one off.
+    DAILY_QUESTION_LIMIT: int = 1000
+    DAILY_CHUNK_LIMIT: int = 20000
+    MAX_STORAGE_MB: int = 5000
+    # A session is deleted this long after its last upload.
+    SESSION_TTL_HOURS: int = 24
+
     # Text recognition for scanned PDF pages (pages with an image and no text
     # layer). Needs Tesseract on the host: the Docker image installs it with
     # English. For more languages install e.g. tesseract-ocr-rus and set
@@ -33,6 +46,9 @@ class Settings(BaseSettings):
     OCR_LANGUAGES: str = "eng"
     OCR_DPI: int = 200
     OCR_MAX_PAGES: int = 50
+    # Larger pages are recognized at a lower resolution. 20 million pixels is
+    # an A2 sheet at 200 DPI.
+    OCR_MAX_PIXELS: int = 20_000_000
 
     MAX_CHUNKS_FOR_CONTEXT: int = 5
     MIN_RELEVANCE_SCORE: float = 0.7

@@ -1,6 +1,5 @@
 import logging
 import os
-import shutil
 import uuid
 
 import anyio
@@ -9,6 +8,7 @@ from fastapi.responses import FileResponse
 
 from src.api.dependencies import (
     get_document_processor,
+    get_parser,
     get_repository,
     get_session_id,
     get_vector_store,
@@ -22,8 +22,11 @@ from src.models.schemas import (
     DocumentPreviewResponse,
     DocumentResponse,
 )
+from src.services import daily_budget
 from src.services.document_processor import DocumentProcessor
 from src.services.embedding_service import EmbeddingUnavailableError
+from src.services.isolated_parser import IsolatedParser
+from src.services.session_cleanup import delete_session_data
 from src.services.vector_store import EmbeddingDimensionMismatchError, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ async def upload_files(
     files: list[UploadFile],
     session_id: str = Depends(get_session_id),
     processor: DocumentProcessor = Depends(get_document_processor),
+    parser: IsolatedParser = Depends(get_parser),
     repo: DocumentRepository = Depends(get_repository),
     vector_store: VectorStore = Depends(get_vector_store),
 ):
@@ -76,21 +80,23 @@ async def upload_files(
                     "and try again."
                 ),
             )
+        if settings.MAX_STORAGE_MB:
+            stored = await repo.total_size()
+            if stored + len(content) > settings.MAX_STORAGE_MB * 1024 * 1024:
+                logger.warning("Upload storage is full: %d bytes", stored)
+                raise HTTPException(
+                    status_code=503, detail="Upload storage is full. Please try again later."
+                )
         await anyio.Path(file_path).write_bytes(content)
 
         try:
-            # Parsing PDFs and DOCX is CPU-bound and synchronous; run it in a worker
-            # thread so one large upload does not block every other request.
-            pages = await anyio.to_thread.run_sync(processor.parse, file_path, safe_filename)
-            page_count = await anyio.to_thread.run_sync(
-                processor.count_pages, file_path, safe_filename
-            )
-            chunks = await anyio.to_thread.run_sync(processor.chunk, pages)
+            page_count, chunks = await parser.extract(file_path, safe_filename)
             if not chunks:
                 raise ValueError(
                     "no text found. If it is a scan or a photo, the text could not be "
                     "recognized; upload a clearer scan, a PDF with selectable text, DOCX or TXT"
                 )
+            daily_budget.chunks.spend(len(chunks), settings.DAILY_CHUNK_LIMIT)
             await vector_store.add_chunks(session_id, doc_id, chunks)
 
             doc = Document(
@@ -126,6 +132,8 @@ def _upload_error(filename: str, exc: Exception) -> tuple[int, str]:
             "This session was indexed with a different embedding model. "
             "Clear the session and upload the files again."
         )
+    if isinstance(exc, daily_budget.DailyLimitError):
+        return 429, "The daily upload limit of this demo is reached. Please come back tomorrow."
     if isinstance(exc, EmbeddingUnavailableError):
         return 503, "The embedding service is unavailable. Please try again in a moment."
     if isinstance(exc, ValueError):
@@ -159,13 +167,13 @@ async def get_document_content(
     doc_id: str,
     session_id: str = Depends(get_session_id),
     repo: DocumentRepository = Depends(get_repository),
-    processor: DocumentProcessor = Depends(get_document_processor),
+    parser: IsolatedParser = Depends(get_parser),
 ):
     doc = await repo.get_by_id(doc_id)
     if not doc or doc.session_id != session_id:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    pages = processor.build_preview(doc.file_path, doc.filename)
+    pages = await parser.preview(doc.file_path, doc.filename)
     return DocumentPreviewResponse(
         pages=[
             DocumentPreviewPage(
@@ -204,16 +212,5 @@ async def clear_session(
     repo: DocumentRepository = Depends(get_repository),
     vector_store: VectorStore = Depends(get_vector_store),
 ):
-    docs = await repo.get_by_session(session_id)
-    for doc in docs:
-        if os.path.exists(doc.file_path):
-            os.remove(doc.file_path)
-
-    vector_store.delete_session(session_id)
-
-    session_dir = os.path.join(settings.UPLOAD_DIR, session_id)
-    if os.path.exists(session_dir):
-        shutil.rmtree(session_dir)
-
-    count = await repo.delete_by_session(session_id)
+    count = await delete_session_data(session_id, repo, vector_store)
     return {"status": "cleared", "deleted_count": count}

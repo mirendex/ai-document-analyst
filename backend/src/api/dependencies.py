@@ -8,6 +8,7 @@ from src.database.session import get_db
 from src.services.chat_service import ChatService
 from src.services.document_processor import DocumentProcessor
 from src.services.embedding_service import EmbeddingService
+from src.services.isolated_parser import IsolatedParser
 from src.services.vector_store import VectorStore
 
 _embedding_service: EmbeddingService | None = None
@@ -29,6 +30,10 @@ def get_session_id(x_session_id: str | None = Header(default=None)) -> str:
 
 def get_document_processor() -> DocumentProcessor:
     return DocumentProcessor()
+
+
+def get_parser() -> IsolatedParser:
+    return IsolatedParser()
 
 
 def get_embedding_service() -> EmbeddingService:

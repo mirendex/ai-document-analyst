@@ -1,11 +1,14 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.api.dependencies import get_embedding_service, get_vector_store
 from src.api.routes import chat, documents
 from src.config import settings
-from src.database.session import init_db
+from src.database.session import async_session_factory, init_db
+from src.services.session_cleanup import cleanup_loop
 
 
 @asynccontextmanager
@@ -19,7 +22,11 @@ async def lifespan(_app: FastAPI):
             "listed at https://openrouter.ai/models"
         )
     await init_db()
+    cleanup = asyncio.create_task(
+        cleanup_loop(async_session_factory, lambda: get_vector_store(get_embedding_service()))
+    )
     yield
+    cleanup.cancel()
 
 
 app = FastAPI(title="AI Document Analyst", version="1.0.0", lifespan=lifespan)

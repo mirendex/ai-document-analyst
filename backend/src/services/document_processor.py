@@ -1,6 +1,8 @@
 import functools
 import logging
+import math
 import os
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +14,8 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from src.config import settings
 
 logger = logging.getLogger(__name__)
+
+MAX_DOCX_UNPACKED_MB = 200
 
 
 class OcrLimitError(ValueError):
@@ -49,7 +53,7 @@ def _recognize_pages(
             page = doc.load_page(index)
             try:
                 textpage = page.get_textpage_ocr(
-                    language=language, dpi=dpi, full=True, tessdata=tessdata
+                    language=language, dpi=_page_dpi(page, dpi), full=True, tessdata=tessdata
                 )
                 texts.append(page.get_text("text", textpage=textpage) or "")
             except Exception:
@@ -60,6 +64,23 @@ def _recognize_pages(
                 )
                 texts.append("")
     return tuple(texts)
+
+
+def _page_dpi(page, dpi: int) -> int:
+    """Lower the resolution of an oversized page to fit OCR_MAX_PIXELS."""
+    pixels = page.rect.width * page.rect.height * (dpi / 72) ** 2
+    if pixels <= settings.OCR_MAX_PIXELS:
+        return dpi
+    return max(1, int(dpi * math.sqrt(settings.OCR_MAX_PIXELS / pixels)))
+
+
+def _open_docx(file_path: str):
+    """Open a DOCX, refusing one that unpacks to far more than it weighs."""
+    with zipfile.ZipFile(file_path) as archive:
+        unpacked = sum(item.file_size for item in archive.infolist())
+    if unpacked > MAX_DOCX_UNPACKED_MB * 1024 * 1024:
+        raise ValueError(f"it unpacks to more than {MAX_DOCX_UNPACKED_MB} MB")
+    return DocxDocument(file_path)
 
 
 def _has_images(page) -> bool:
@@ -295,7 +316,7 @@ class DocumentProcessor:
         return ""
 
     def _parse_docx(self, file_path: str, filename: str) -> list[PageContent]:
-        doc = DocxDocument(file_path)
+        doc = _open_docx(file_path)
         text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
         if text.strip():
             return [PageContent(text=text, page_number=1, filename=filename)]
@@ -309,7 +330,7 @@ class DocumentProcessor:
         return []
 
     def _build_docx_preview(self, file_path: str, filename: str) -> list[PreviewPage]:
-        doc = DocxDocument(file_path)
+        doc = _open_docx(file_path)
         blocks: list[PreviewBlock] = []
 
         for paragraph in doc.paragraphs:

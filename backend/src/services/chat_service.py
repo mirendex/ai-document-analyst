@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator
 from openai import AsyncOpenAI
 
 from src.config import settings
+from src.services import daily_budget
 from src.services.vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ Rules:
 - Never make up information or use outside knowledge."""
 
 RETRIEVAL_ERROR_MESSAGE = "Could not search the documents right now. Please try again in a moment."
+DAILY_LIMIT_MESSAGE = "The daily question limit of this demo is reached. Please come back tomorrow."
 MODEL_ERROR_MESSAGE = "The model did not answer. Please try again or pick another model."
 
 
@@ -65,6 +67,14 @@ class ChatService:
 
         if self.client is None:
             yield self._event("error", {"message": "OPENROUTER_API_KEY is not configured."})
+            yield self._event("done", {})
+            return
+
+        try:
+            daily_budget.questions.spend(1, settings.DAILY_QUESTION_LIMIT)
+        except daily_budget.DailyLimitError:
+            logger.warning("Daily question limit reached")
+            yield self._event("error", {"message": DAILY_LIMIT_MESSAGE})
             yield self._event("done", {})
             return
 

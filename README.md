@@ -116,6 +116,12 @@ All settings via `.env` (see `.env.example`):
 | `OCR_LANGUAGES` | `eng` | Tesseract languages, e.g. `eng+rus` (install `tesseract-ocr-rus` in the image) |
 | `OCR_DPI` | `200` | Resolution pages are rendered at for OCR |
 | `OCR_MAX_PAGES` | `50` | Max scanned pages per file; a longer full scan is rejected with a message |
+| `PARSE_TIMEOUT_SECONDS` | `240` | Time limit for reading one uploaded file |
+| `PARSE_MEMORY_MB` | `1024` | Memory limit for reading one uploaded file |
+| `DAILY_QUESTION_LIMIT` | `1000` | Questions per day sent to the model, all visitors together (`0` turns a limit off) |
+| `DAILY_CHUNK_LIMIT` | `20000` | Text chunks per day sent for embedding, all visitors together |
+| `MAX_STORAGE_MB` | `5000` | Total size of stored uploads |
+| `SESSION_TTL_HOURS` | `24` | A session and its files are deleted this long after the last upload |
 
 ## API
 
@@ -197,6 +203,7 @@ This project is scoped as a session-based demo, not a multi-tenant production se
 ## Deployment notes
 
 - `docker-compose.yml` starts `backend`, `frontend`, `nginx`, and a dedicated `chromadb` service.
+- Uploaded files are read in a separate process with a time and a memory limit, so a malformed file cannot take the API down.
 - The frontend build is standalone and ready for container deployment.
 - CI runs backend linting and tests plus frontend linting, tests, and production build.
 - Desktop users can resize the preview pane; mobile users switch panes with the bottom navigation.
