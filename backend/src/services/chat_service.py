@@ -125,14 +125,16 @@ class ChatService:
         sources = []
         for c in chunks:
             meta = c["metadata"]
-            key = f"{meta['filename']}:{meta['page_number']}:{c['text'][:50]}"
+            key = f"{meta.get('doc_id')}:{meta['page_number']}:{c['text'][:50]}"
             if key not in seen:
                 seen.add(key)
                 sources.append(
                     {
+                        "doc_id": meta.get("doc_id"),
                         "file": meta["filename"],
                         "page": meta["page_number"],
-                        "text": c["text"][:300],
+                        # The whole chunk: the preview highlights exactly this text.
+                        "text": c["text"],
                     }
                 )
         return sources

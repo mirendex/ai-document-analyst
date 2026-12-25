@@ -5,11 +5,18 @@ import { streamChat } from "@/lib/api";
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-import { Source } from "@/lib/types";
+import { Document, Source } from "@/lib/types";
 import { Markdown } from "./Markdown";
 
 interface ChatPanelProps {
   className?: string;
+}
+
+/** By id: two uploaded files can have the same name. */
+function findSourceDocument(source: Source, documents: Document[]) {
+  return documents.find((d) =>
+    source.doc_id ? d.id === source.doc_id : d.filename === source.file,
+  );
 }
 
 export function ChatPanel({ className }: ChatPanelProps) {
@@ -77,7 +84,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
   };
 
   const handleSourceClick = (source: Source) => {
-    const doc = documents.find((d) => d.filename === source.file);
+    const doc = findSourceDocument(source, documents);
     if (doc) {
       setPreviewDocId(doc.id);
       setActiveSource({ docId: doc.id, filename: source.file, page: source.page, text: source.text });
@@ -170,7 +177,7 @@ export function ChatPanel({ className }: ChatPanelProps) {
                     {expandedSources.has(msg.id) && (
                       <div className="mt-1 flex flex-col gap-1">
                         {msg.sources.map((src, i) => {
-                          const docAvailable = documents.some((d) => d.filename === src.file);
+                          const docAvailable = Boolean(findSourceDocument(src, documents));
                           return (
                             <button
                               key={i}

@@ -8,6 +8,7 @@ export interface Document {
 }
 
 export interface Source {
+  doc_id?: string | null;
   file: string;
   page: number;
   text: string;

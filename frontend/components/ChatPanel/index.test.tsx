@@ -81,4 +81,23 @@ describe("ChatPanel", () => {
     const sourceButton = screen.getByRole("button", { name: /kept\.pdf/i });
     expect(sourceButton).toBeEnabled();
   });
+
+  it("opens the right one of two documents with the same name", () => {
+    const message: Message = {
+      id: "m1",
+      role: "assistant",
+      content: "The answer is 42.",
+      sources: [{ doc_id: "second", file: "report.pdf", page: 2, text: "some excerpt" }],
+    };
+    useStore.setState({
+      documents: [doc("first", "report.pdf"), doc("second", "report.pdf")],
+      messages: [message],
+    });
+
+    render(<ChatPanel />);
+    fireEvent.click(screen.getByText(/Sources \(1\)/i));
+    fireEvent.click(screen.getByRole("button", { name: /report\.pdf/i }));
+
+    expect(useStore.getState().activeSource).toMatchObject({ docId: "second", page: 2 });
+  });
 });

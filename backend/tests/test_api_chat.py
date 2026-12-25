@@ -1,5 +1,6 @@
 import pytest
 
+from src.services.chat_service import ChatService
 from tests.conftest import TEST_MODEL
 
 SESSION_ID = "test-session-001"
@@ -56,3 +57,16 @@ class TestChatErrors:
         assert '"type": "error"' in resp.text
         assert "xyz" not in resp.text and "10.0.0.5" not in resp.text
         assert '"type": "done"' in resp.text
+
+
+def test_source_cards_carry_the_whole_chunk_and_its_document():
+    text = "word " * 180
+    chunks = [
+        {"text": text, "metadata": {"doc_id": doc_id, "filename": "a.pdf", "page_number": 4}}
+        for doc_id in ("first", "second")
+    ]
+
+    sources = ChatService._extract_sources(None, chunks)
+
+    assert [s["doc_id"] for s in sources] == ["first", "second"]
+    assert sources[0]["text"] == text
