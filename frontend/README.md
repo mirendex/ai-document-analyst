@@ -16,9 +16,9 @@ The client talks to the FastAPI backend at `NEXT_PUBLIC_BACKEND_URL` (default `h
 | Path | What it holds |
 |---|---|
 | `app/` | Page layout and global styles |
-| `components/FilePanel` | Upload, processing status, sample document, session reset |
+| `components/FilePanel` | Upload, progress note, sample document, session reset |
 | `components/ChatPanel` | Streamed answers, model picker, source cards |
-| `components/PreviewPanel` | PDF, DOCX and TXT preview with search and citation highlighting |
+| `components/PreviewPanel` | PDF, DOCX and TXT preview with search and source highlighting |
 | `lib/api.ts` | Backend calls and SSE parsing |
 | `store/useStore.ts` | Zustand store for documents, messages, the selected model and the active citation |
 
