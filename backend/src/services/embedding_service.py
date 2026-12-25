@@ -4,20 +4,26 @@ import logging
 import math
 import re
 
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI, RateLimitError
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    AsyncOpenAI,
+    InternalServerError,
+    RateLimitError,
+)
 
 from src.config import settings
 
 logger = logging.getLogger(__name__)
 
-_RETRYABLE = (APIConnectionError, RateLimitError)
+_RETRYABLE = (APIConnectionError, InternalServerError, RateLimitError)
 _MAX_RETRIES = 3
 _RETRY_DELAY = 2.0
 _TOKEN_RE = re.compile(r"\w+", re.UNICODE)
 
 
 class EmbeddingUnavailableError(RuntimeError):
-    """The remote embedding API failed after all retries."""
+    """The remote embedding API is down or refused the request."""
 
 
 class EmbeddingService:
@@ -85,7 +91,10 @@ class EmbeddingService:
                         e,
                     )
             except APIStatusError as e:
-                raise RuntimeError(f"Embedding API error {e.status_code}: {e.message}") from e
+                # A rejected key or an empty balance: retrying does not help.
+                raise EmbeddingUnavailableError(
+                    f"Embedding API error {e.status_code}: {e.message}"
+                ) from e
 
         # Local hashing vectors live in a different space (and usually a different
         # dimension) than the remote model, so mixing them into a collection that

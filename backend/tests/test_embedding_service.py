@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from openai import APIConnectionError
+from openai import APIConnectionError, AuthenticationError, InternalServerError
 
 from src.services.embedding_service import EmbeddingService, EmbeddingUnavailableError
 
@@ -39,3 +39,23 @@ async def test_embed_texts_raises_after_connection_errors(monkeypatch):
 
     assert service.client.embeddings.create.await_count == 3
     assert sleep_mock.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error, status, attempts", [(InternalServerError, 500, 3), (AuthenticationError, 401, 1)]
+)
+async def test_provider_errors_are_reported_as_unavailable(monkeypatch, error, status, attempts):
+    """The upload answers 503 for these instead of blaming the user's file."""
+    monkeypatch.setattr("src.services.embedding_service.settings.OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("src.services.embedding_service.asyncio.sleep", AsyncMock())
+    service = EmbeddingService()
+    service.client = MagicMock()
+    service.client.embeddings.create = AsyncMock(
+        side_effect=error("refused", response=MagicMock(status_code=status), body=None)
+    )
+
+    with pytest.raises(EmbeddingUnavailableError):
+        await service.embed_texts(["text"])
+
+    assert service.client.embeddings.create.await_count == attempts
