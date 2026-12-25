@@ -57,7 +57,7 @@ def fake_ocr(monkeypatch):
     """Replace Tesseract: every recognized page reads 'scanned page N'."""
     calls: list[tuple[int, ...]] = []
 
-    def recognize(_path, _mtime, _size, indexes, _language, _dpi):
+    def recognize(_path, indexes, _language, _dpi):
         calls.append(indexes)
         return tuple(f"scanned page {i + 1}" for i in indexes)
 
@@ -150,7 +150,6 @@ class TestOcrLimit:
 @needs_tesseract
 class TestRealTesseract:
     def test_scanned_pdf_is_read(self, processor, tmp_path):
-        dp._recognize_pages.cache_clear()
         path = _write(tmp_path, "scan.pdf", lambda d: _scanned_page(d, SCAN_TEXT))
         pages = processor.parse(path, "scan.pdf")
 
@@ -158,21 +157,12 @@ class TestRealTesseract:
         text = pages[0].text
         assert "Invoice" in text and "4471" in text
 
-    def test_preview_reuses_the_recognized_text(self, processor, tmp_path):
-        dp._recognize_pages.cache_clear()
-        path = _write(tmp_path, "scan.pdf", lambda d: _scanned_page(d, SCAN_TEXT))
-        processor.parse(path, "scan.pdf")
-        processor.build_preview(path, "scan.pdf")
-        info = dp._recognize_pages.cache_info()
-        assert info.misses == 1 and info.hits == 1
-
 
 @needs_tesseract
 @pytest.mark.asyncio
 async def test_upload_of_a_scan_is_indexed(client, tmp_path):
     from tests.test_api_documents import HEADERS
 
-    dp._recognize_pages.cache_clear()
     path = _write(tmp_path, "scan.pdf", lambda d: _scanned_page(d, SCAN_TEXT))
     body = Path(path).read_bytes()
     resp = await client.post(

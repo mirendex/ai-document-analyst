@@ -1,7 +1,6 @@
 import functools
 import logging
 import math
-import os
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,20 +31,13 @@ def _tessdata() -> str | None:
         return None
 
 
-@functools.lru_cache(maxsize=8)
 def _recognize_pages(
     file_path: str,
-    _mtime_ns: int,
-    _size: int,
     indexes: tuple[int, ...],
     language: str,
     dpi: int,
 ) -> tuple[str, ...]:
-    """Run OCR on the given 0-based pages.
-
-    Upload and preview both parse the same file, so the result is cached by path,
-    modification time and size: the preview does not recognize the scan again.
-    """
+    """Run OCR on the given 0-based pages."""
     tessdata = _tessdata()
     texts: list[str] = []
     with fitz.open(file_path) as doc:
@@ -255,12 +247,9 @@ class DocumentProcessor:
             )
             indexes = indexes[:limit]
 
-        stat = os.stat(file_path)
         try:
             texts = _recognize_pages(
                 file_path,
-                stat.st_mtime_ns,
-                stat.st_size,
                 tuple(indexes),
                 settings.OCR_LANGUAGES,
                 settings.OCR_DPI,

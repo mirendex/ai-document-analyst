@@ -5,8 +5,6 @@ import { uploadFiles, deleteDocument, listDocuments, clearSession } from "@/lib/
 import { useStore } from "@/store/useStore";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
-const STAGES = ["Parsing text", "Chunking", "Generating embeddings"];
-
 // A 15-page excerpt (chapters 1-2) of the handbook: it indexes in seconds,
 // while the full 356-page sample.pdf stays for backend/evals/retrieval_eval.py.
 const SAMPLE_FILE = {
@@ -35,7 +33,6 @@ export function FilePanel({ className }: FilePanelProps) {
   } = useStore();
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stageIndex, setStageIndex] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -67,26 +64,11 @@ export function FilePanel({ className }: FilePanelProps) {
   }, [setDocuments, setPreviewDocId]);
 
   useEffect(() => {
-    if (!isUploading) {
-      setStageIndex(null);
-      setElapsed(0);
-      return;
-    }
-
-    setStageIndex(0);
     setElapsed(0);
+    if (!isUploading) return;
 
-    const stageTimer = window.setInterval(() => {
-      setStageIndex((current) =>
-        current === null ? 0 : Math.min(current + 1, STAGES.length - 1),
-      );
-    }, 900);
-    const elapsedTimer = window.setInterval(() => setElapsed((s) => s + 1), 1000);
-
-    return () => {
-      window.clearInterval(stageTimer);
-      window.clearInterval(elapsedTimer);
-    };
+    const timer = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
   }, [isUploading]);
 
   const handleFiles = useCallback(
@@ -217,26 +199,15 @@ export function FilePanel({ className }: FilePanelProps) {
           }}
         />
 
-        {isUploading && stageIndex !== null && (
+        {isUploading && (
           <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3">
             <div className="h-2 overflow-hidden rounded-full bg-zinc-200">
               <div className="h-full w-full animate-pulse rounded-full bg-zinc-900" />
             </div>
-            <div className="mt-3 flex flex-col gap-2 text-xs text-zinc-500">
-              {STAGES.map((stage, index) => (
-                <div key={stage} className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      "h-2 w-2 rounded-full",
-                      index <= stageIndex ? "bg-zinc-900" : "bg-zinc-300",
-                    )}
-                  />
-                  <span className={index === stageIndex ? "text-zinc-900" : undefined}>
-                    {stage}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {/* One request does all three steps, so there is no step to point at. */}
+            <p className="mt-3 text-xs text-zinc-500">
+              Reading the text, splitting it into chunks and indexing them
+            </p>
             <p className="mt-3 text-[10px] text-zinc-400">
               {elapsed}s elapsed. Large documents can take a minute or two,
               please keep this tab open.
